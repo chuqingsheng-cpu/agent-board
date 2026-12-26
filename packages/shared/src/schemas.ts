@@ -1,0 +1,44 @@
+import { z } from 'zod';
+
+/** agent 接口的请求体。服务端校验、MCP 工具参数、命令行都用这一份。 */
+
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+export const ProgressBody = z.object({
+  message: text(500),
+  percent: z.number().int().min(0).max(100).optional(),
+});
+
+export const CompleteBody = z.object({
+  summary: text(500),
+  details: z.string().max(10_000).optional(),
+  links: z.array(z.string().max(500)).max(20).optional(),
+  tests: z.string().max(2000).optional(),
+  /** 建议的后续任务：每条会自动生成一个待审核的提议 */
+  followups: z.array(text(200)).max(10).optional(),
+});
+
+export const BlockBody = z.object({
+  reason: text(1000),
+  need: text(1000),
+});
+
+export const CommentBody = z.object({ body: text(5000) });
+
+export const ProposeBody = z
+  .object({
+    project: z.string().optional(),
+    repoUrl: z.string().optional(),
+    title: text(200),
+    description: z.string().max(20_000).optional(),
+    acceptance: z.string().max(5000).optional(),
+    priority: z.enum(['P0', 'P1', 'P2']).optional(),
+    labels: z.array(z.string().max(30)).max(10).optional(),
+    parentId: z.string().uuid().optional(),
+  })
+  .refine((b) => b.project || b.repoUrl, { message: '要给 project 或 repoUrl' });
+
+export type ProgressInput = z.infer<typeof ProgressBody>;
+export type CompleteInput = z.infer<typeof CompleteBody>;
+export type BlockInput = z.infer<typeof BlockBody>;
+export type ProposeInput = z.infer<typeof ProposeBody>;
