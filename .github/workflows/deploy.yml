@@ -40,7 +40,13 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: npm i -g @cloudbase/cli@3
+      - name: 安装 CloudBase 命令行
+        run: |
+          npm i -g @cloudbase/cli@3
+          # tcb 3.10 部署失败时格式化错误会再抛 TypeError，把真实原因盖住；补一个空数组兜底
+          cli="$(npm root -g)/@cloudbase/cli/dist/standalone/cli.js"
+          sed -i 's/\[error\.docs, \.\.\.error\.relatedDocs\]/[error.docs, ...(error.relatedDocs || [])]/' "$cli"
+          grep -q 'error.relatedDocs || \[\]' "$cli" && echo '已补上报错显示' || echo '这个版本不用补'
 
       - name: 登录 CloudBase
         env:
