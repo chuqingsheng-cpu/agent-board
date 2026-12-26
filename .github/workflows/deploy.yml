@@ -54,7 +54,8 @@ jobs:
           fi
 
       - name: 数据库函数（ab_rpc_query，重复执行没影响）
-        run: tcb db execute -e "$CLOUDBASE_ENV_ID" --role postgres --sql "$(cat apps/server/scripts/cloudbase-rpc.sql)"
+        # 用登录身份的默认角色执行；--role postgres 在这个环境里对应不到实际角色
+        run: tcb db execute -e "$CLOUDBASE_ENV_ID" --sql "$(cat apps/server/scripts/cloudbase-rpc.sql)"
 
       - name: 迁移（建表，只跑没跑过的）
         run: pnpm --filter @ab/server migrate
