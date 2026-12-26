@@ -30,3 +30,5 @@
 - 2026-12-26 · 工具返回给 agent 看的中文文本（一行一个任务、带下一步提示），不返回原始 JSON：省 token，agent 也不容易漏看“要报进度”这类规矩。使用规矩在 MCP 握手时作为 `instructions` 发给客户端。
 - 2026-12-26 · 任务参数接受 id 和编号（`T-0042`、`t-42`、`42`）：agent 在对话里看到的是编号。提议任务的来源任务也可以写编号（`parent`）。
 - 2026-12-26 · stdio 版认项目的顺序：工具参数 > 当前目录 git remote > `BOARD_PROJECT`（仓库对不上时才用）。
+- 2026-12-26 · 命令行是单独的 npm 包 `agent-board-cli`（命令名 `board`），依赖 `agent-board-mcp` 里的 `BoardClient`、认项目逻辑和文本格式：命令行和 MCP 工具输出一样的文字，认项目的规则也一样。参数解析用 Node 自带的 `util.parseArgs`，不加依赖。
+- 2026-12-26 · 测 stdio 版和命令行时直接启动构建好的 `dist`，在临时 git 仓库里跑：CI 先 build 再 test，所以一定会跑；本地没 build 时这两个测试自动跳过。

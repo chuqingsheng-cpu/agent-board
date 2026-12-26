@@ -2,11 +2,12 @@ import type { INestApplication } from '@nestjs/common';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentsService } from '../src/auth/agents.service';
@@ -15,6 +16,8 @@ import { DB } from '../src/db/db.module';
 import { ProjectsService } from '../src/projects/projects.service';
 import { TaskStore } from '../src/tasks/task.store';
 import { testApp } from './app';
+
+const execFileAsync = promisify(execFile);
 
 let app: INestApplication;
 let base: string;
@@ -195,6 +198,39 @@ describe.skipIf(!existsSync(stdioBin))('本地 stdio 版（npx agent-board-mcp�
       expect(list).toContain('项目：序拍匠');
       expect(list).toContain('序拍匠的任务');
       await c.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+const boardBin = join(__dirname, '../../../packages/cli/dist/bin.js');
+
+describe.skipIf(!existsSync(boardBin))('命令行 board', () => {
+  it('在序拍匠仓库目录里 board list 自动显示序拍匠的任务，领取、报进度、完成都能用', async () => {
+    const t = await store.createByHuman({ projectId: p1, title: '序拍匠的任务' }, 'publish');
+    const code = `T-${String(t.seq).padStart(4, '0')}`;
+    const dir = mkdtempSync(join(tmpdir(), 'ab-repo-'));
+    // 服务端跑在测试进程里，所以子进程必须异步跑，不能用 execFileSync
+    const board = async (...args: string[]) =>
+      (
+        await execFileAsync(process.execPath, [boardBin, ...args], {
+          cwd: dir,
+          env: { PATH: process.env.PATH ?? '', BOARD_URL: base, BOARD_TOKEN: tok },
+        })
+      ).stdout;
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir });
+      execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/me/workflow'], {
+        cwd: dir,
+      });
+      const list = await board('list');
+      expect(list).toContain('项目：序拍匠');
+      expect(list).toContain(`${code} ［可领取］ P1 序拍匠的任务`);
+      expect(await board('claim', code)).toContain(`已领取 ${code}`);
+      expect(await board('progress', code, '写完了一半', '--pct', '50')).toContain('租约续到');
+      expect(await board('done', code, '--summary', '做完了')).toContain(`${code} 已完成`);
+      expect((await store.get(t.id))!.status).toBe('done');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
