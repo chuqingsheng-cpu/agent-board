@@ -63,7 +63,10 @@ export class PgliteDb implements Db {
 
   tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T> {
     return this.pg.transaction(async (t) =>
-      fn({ query: async <R>(sql: string, params: unknown[] = []) => (await t.query<R>(sql, params)).rows }),
+      fn({
+        query: async <R>(sql: string, params: unknown[] = []) =>
+          (await t.query<R>(sql, params)).rows,
+      }),
     );
   }
 

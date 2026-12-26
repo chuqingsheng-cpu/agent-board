@@ -9,7 +9,9 @@ export async function migrate(db: Db, dir = MIGRATIONS_DIR): Promise<string[]> {
   await db.query(
     'CREATE TABLE IF NOT EXISTS ab_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())',
   );
-  const done = new Set((await db.query<{ name: string }>('SELECT name FROM ab_migrations')).map((r) => r.name));
+  const done = new Set(
+    (await db.query<{ name: string }>('SELECT name FROM ab_migrations')).map((r) => r.name),
+  );
   const files = readdirSync(dir)
     .filter((f) => f.endsWith('.up.sql'))
     .sort();

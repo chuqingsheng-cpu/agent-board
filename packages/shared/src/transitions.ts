@@ -64,7 +64,11 @@ export class TransitionError extends Error {
 }
 
 /** 查表：这个人能不能从 from 做这个动作。能就返回目标状态，不能就抛 TransitionError。 */
-export function resolveTransition(actor: ActorType, action: TaskAction, from: TaskStatus): TaskStatus {
+export function resolveTransition(
+  actor: ActorType,
+  action: TaskAction,
+  from: TaskStatus,
+): TaskStatus {
   const rule = TRANSITIONS.find((r) => r.action === action && r.actor === actor);
   if (!rule) throw new TransitionError(`${actor} 不能执行 ${action}`, 'not_allowed');
   if (!rule.from.includes(from)) {
@@ -74,4 +78,9 @@ export function resolveTransition(actor: ActorType, action: TaskAction, from: Ta
 }
 
 /** agent 能看到的状态：只有审核通过后的任务。草稿、待审核（除了它自己提议的）、已取消都看不到。 */
-export const AGENT_VISIBLE_STATUSES: readonly TaskStatus[] = ['ready', 'in_progress', 'blocked', 'done'];
+export const AGENT_VISIBLE_STATUSES: readonly TaskStatus[] = [
+  'ready',
+  'in_progress',
+  'blocked',
+  'done',
+];

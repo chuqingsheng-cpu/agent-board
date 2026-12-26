@@ -47,9 +47,10 @@ export class TaskStore {
   }
 
   events(taskId: string): Promise<TaskEventRow[]> {
-    return this.db.query<TaskEventRow>('SELECT * FROM ab_task_events WHERE task_id = $1 ORDER BY id', [
-      taskId,
-    ]);
+    return this.db.query<TaskEventRow>(
+      'SELECT * FROM ab_task_events WHERE task_id = $1 ORDER BY id',
+      [taskId],
+    );
   }
 
   // ---------- 新建 ----------
@@ -61,7 +62,8 @@ export class TaskStore {
     return this.db.tx(async (q) => {
       await this.assertProjectExists(q, input.projectId);
       const t = await this.insertTask(q, input, status, 'human', null);
-      if (status === 'ready') await q.query('UPDATE ab_tasks SET approved_at = now() WHERE id = $1', [t.id]);
+      if (status === 'ready')
+        await q.query('UPDATE ab_tasks SET approved_at = now() WHERE id = $1', [t.id]);
       await this.event(q, t.id, { type: 'human' }, 'created', null, status, msg);
       return (await this.getIn(q, t.id))!;
     });
@@ -75,8 +77,22 @@ export class TaskStore {
         throw new TransitionError('这个 agent 没有该项目的权限', 'not_allowed');
       }
       await this.assertProjectExists(q, input.projectId);
-      const t = await this.insertTask(q, { ...input, assigneeAgentId: null }, 'review', 'agent', agentId);
-      await this.event(q, t.id, { type: 'agent', agentId }, 'proposed', null, 'review', '提议新任务');
+      const t = await this.insertTask(
+        q,
+        { ...input, assigneeAgentId: null },
+        'review',
+        'agent',
+        agentId,
+      );
+      await this.event(
+        q,
+        t.id,
+        { type: 'agent', agentId },
+        'proposed',
+        null,
+        'review',
+        '提议新任务',
+      );
       return t;
     });
   }
@@ -103,7 +119,15 @@ export class TaskStore {
       );
       if (!t) throw await this.whyNotClaimable(q, taskId, agentId);
       await this.touchAgent(q, agentId);
-      await this.event(q, taskId, { type: 'agent', agentId }, 'claim', 'ready', 'in_progress', '领取任务');
+      await this.event(
+        q,
+        taskId,
+        { type: 'agent', agentId },
+        'claim',
+        'ready',
+        'in_progress',
+        '领取任务',
+      );
       return t;
     });
   }
@@ -126,9 +150,18 @@ export class TaskStore {
       );
       if (!t) throw await this.ownershipError(q, taskId);
       await this.touchAgent(q, agentId);
-      await this.event(q, taskId, { type: 'agent', agentId }, 'progress', null, null, message.trim(), {
-        pct: pct ?? null,
-      });
+      await this.event(
+        q,
+        taskId,
+        { type: 'agent', agentId },
+        'progress',
+        null,
+        null,
+        message.trim(),
+        {
+          pct: pct ?? null,
+        },
+      );
       return t;
     });
   }
@@ -139,7 +172,9 @@ export class TaskStore {
   act(taskId: string, actor: Actor, action: TaskAction, opts: ActOptions = {}): Promise<TaskRow> {
     if (action === 'claim') return this.claim(taskId, actor.agentId!);
     return this.db.tx(async (q) => {
-      const [cur] = await q.query<TaskRow>('SELECT * FROM ab_tasks WHERE id = $1 FOR UPDATE', [taskId]);
+      const [cur] = await q.query<TaskRow>('SELECT * FROM ab_tasks WHERE id = $1 FOR UPDATE', [
+        taskId,
+      ]);
       if (!cur) throw new TransitionError('任务不存在', 'not_found');
       if (opts.expectedVersion !== undefined && opts.expectedVersion !== cur.version) {
         throw new TransitionError('任务已被别人改过，请刷新后再试', 'conflict');
@@ -161,11 +196,20 @@ export class TaskStore {
         [taskId, to, ...cols.map((c) => set[c])],
       );
       if (actor.type === 'agent') await this.touchAgent(q, actor.agentId!);
-      await this.event(q, taskId, actor, action, cur.status, to, opts.message ?? defaultMessage(action), {
-        ...(opts.report ? { report: opts.report } : {}),
-        ...(opts.block ? { block: opts.block } : {}),
-        ...(action === 'reopen' && cur.report ? { previousReport: cur.report } : {}),
-      });
+      await this.event(
+        q,
+        taskId,
+        actor,
+        action,
+        cur.status,
+        to,
+        opts.message ?? defaultMessage(action),
+        {
+          ...(opts.report ? { report: opts.report } : {}),
+          ...(opts.block ? { block: opts.block } : {}),
+          ...(action === 'reopen' && cur.report ? { previousReport: cur.report } : {}),
+        },
+      );
       return t;
     });
   }
@@ -231,7 +275,12 @@ export class TaskStore {
         return { approved_at: new Date(), ...assign };
       case 'complete': {
         if (!o.report?.summary?.trim()) throw new TransitionError('完成报告要有摘要', 'invalid');
-        return { report: JSON.stringify(o.report), done_at: new Date(), lease_expires_at: null, progress_pct: 100 };
+        return {
+          report: JSON.stringify(o.report),
+          done_at: new Date(),
+          lease_expires_at: null,
+          progress_pct: 100,
+        };
       }
       case 'block': {
         if (!o.block?.reason?.trim() || !o.block?.need?.trim()) {
@@ -246,7 +295,13 @@ export class TaskStore {
         // 默认还交给原来那个 agent
         return { ...unclaim, block: null, assignee_agent_id: cur.claimed_by_agent_id, ...assign };
       case 'reopen':
-        return { ...unclaim, report: null, done_at: null, assignee_agent_id: cur.claimed_by_agent_id, ...assign };
+        return {
+          ...unclaim,
+          report: null,
+          done_at: null,
+          assignee_agent_id: cur.claimed_by_agent_id,
+          ...assign,
+        };
       case 'cancel':
         return { ...unclaim };
       default:
@@ -296,7 +351,16 @@ export class TaskStore {
     await q.query(
       `INSERT INTO ab_task_events (task_id, actor_type, actor_id, type, from_status, to_status, message, payload)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [taskId, actor.type, actor.agentId ?? null, type, from, to, message, payload ? JSON.stringify(payload) : null],
+      [
+        taskId,
+        actor.type,
+        actor.agentId ?? null,
+        type,
+        from,
+        to,
+        message,
+        payload ? JSON.stringify(payload) : null,
+      ],
     );
   }
 
@@ -332,14 +396,19 @@ export class TaskStore {
       allowed: boolean;
     }>(
       `SELECT t.status, t.assignee_agent_id, p.status AS pstatus,
-              t.project_id = ANY ((SELECT project_ids FROM ab_agents WHERE id = $2)) AS allowed
-         FROM ab_tasks t JOIN ab_projects p ON p.id = t.project_id WHERE t.id = $1`,
+              COALESCE(t.project_id = ANY (a.project_ids), false) AS allowed
+         FROM ab_tasks t
+         JOIN ab_projects p ON p.id = t.project_id
+         LEFT JOIN ab_agents a ON a.id = $2
+        WHERE t.id = $1`,
       [taskId, agentId],
     );
     if (!r) return new TransitionError('任务不存在', 'not_found');
     if (!r.allowed) return new TransitionError('这个 agent 没有该项目的权限', 'not_allowed');
-    if (r.pstatus !== 'active') return new TransitionError('项目已暂停或归档，不能领取', 'not_allowed');
-    if (r.status !== 'ready') return new TransitionError(`任务现在是 ${r.status}，不能领取`, 'conflict');
+    if (r.pstatus !== 'active')
+      return new TransitionError('项目已暂停或归档，不能领取', 'not_allowed');
+    if (r.status !== 'ready')
+      return new TransitionError(`任务现在是 ${r.status}，不能领取`, 'conflict');
     return new TransitionError('任务已指派给别的 agent', 'not_allowed');
   }
 
