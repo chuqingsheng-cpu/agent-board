@@ -68,7 +68,13 @@ jobs:
       - name: 部署 ab-server
         run: |
           node scripts/ci-cloudbaserc.mjs
-          tcb fn deploy ab-server -e "$CLOUDBASE_ENV_ID" --httpFn --force
+          # tcb 3.10 部署失败时可能只报 “error.relatedDocs is not iterable”，把真实原因吞掉；失败时再查一次函数状态
+          if ! tcb fn deploy ab-server -e "$CLOUDBASE_ENV_ID" --httpFn --force; then
+            echo "::group::ab-server 函数状态"
+            tcb fn detail ab-server -e "$CLOUDBASE_ENV_ID" --json || true
+            echo "::endgroup::"
+            exit 1
+          fi
 
       - name: 网关路由：/ 全部交给 ab-server
         env:
@@ -86,7 +92,10 @@ jobs:
         run: |
           if [ -z "$BOARD_URL" ]; then echo "::warning::没找到公告板地址，ab-cron 没部署；在仓库 Variables 里填 BOARD_URL 后重跑"; exit 0; fi
           node scripts/ci-cloudbaserc.mjs
-          tcb fn deploy ab-cron -e "$CLOUDBASE_ENV_ID" --force
+          if ! tcb fn deploy ab-cron -e "$CLOUDBASE_ENV_ID" --force; then
+            tcb fn detail ab-cron -e "$CLOUDBASE_ENV_ID" --json || true
+            exit 1
+          fi
 
       - name: 冒烟测试
         run: |
