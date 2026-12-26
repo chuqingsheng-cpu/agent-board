@@ -24,3 +24,5 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
 export const LEASE_MINUTES = 30;
 
 export * from './transitions.js';
+export * from './repo.js';
+export * from './schemas.js';
