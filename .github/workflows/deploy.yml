@@ -88,11 +88,12 @@ jobs:
         env:
           FIXED_URL: ${{ vars.BOARD_URL }}
         run: |
-          tcb gateway route add -e "$CLOUDBASE_ENV_ID" --path / --target function:ab-server --path-transmission \
-            || tcb gateway route update -e "$CLOUDBASE_ENV_ID" --path / --target function:ab-server --path-transmission
-          tcb gateway route list -e "$CLOUDBASE_ENV_ID" --json | tee routes.json
+          # route list --json 在这版 CLI 里 data 是空的，域名只在 add / update 的确认信息里，所以两份输出都留下来找
+          { tcb gateway route add -e "$CLOUDBASE_ENV_ID" --path / --target function:ab-server --path-transmission --yes 2>&1 \
+            || tcb gateway route update -e "$CLOUDBASE_ENV_ID" --path / --target function:ab-server --path-transmission --yes 2>&1; } | tee routes.txt
+          tcb gateway route list -e "$CLOUDBASE_ENV_ID" 2>&1 | tee -a routes.txt
           url="$FIXED_URL"
-          [ -n "$url" ] || url=$(node scripts/ci-find-url.mjs < routes.json)
+          [ -n "$url" ] || url=$(node scripts/ci-find-url.mjs < routes.txt)
           echo "公告板地址：$url"
           echo "BOARD_URL=$url" >> "$GITHUB_ENV"
 
