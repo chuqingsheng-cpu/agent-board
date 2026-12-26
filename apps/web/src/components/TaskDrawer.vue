@@ -1,0 +1,556 @@
+<script setup lang="ts">
+import type { TaskStatus } from '@ab/shared';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { api, ApiError } from '@/api/http';
+import type { EventDto, TaskDto } from '@/api/types';
+import { leaseLeftMin, relTime, STATUS_LABELS, statusColor } from '@/status';
+import { agentName, agents, loadAgents, onBoardEvent, projectList } from '@/store';
+import AgentChip from './AgentChip.vue';
+import TaskForm from './TaskForm.vue';
+
+/**
+ * 任务详情抽屉（设计稿第 4 节）。最上面放这个状态下最要紧的信息，
+ * 底部按钮只显示你现在能做的操作，危险操作要二次确认。
+ */
+const props = defineProps<{ taskId: string | null }>();
+const emit = defineEmits<{ close: []; changed: [t: TaskDto] }>();
+
+const task = ref<TaskDto | null>(null);
+const events = ref<EventDto[]>([]);
+const loading = ref(false);
+const editing = ref(false);
+const reply = ref('');
+const expandedProgress = ref(false);
+
+async function load() {
+  if (!props.taskId) return;
+  loading.value = !task.value || task.value.id !== props.taskId;
+  try {
+    if (!agents.value.length) await loadAgents();
+    const r = await api<{ task: TaskDto; events: EventDto[] }>(`/api/admin/tasks/${props.taskId}`);
+    task.value = r.task;
+    events.value = r.events;
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    emit('close');
+  } finally {
+    loading.value = false;
+  }
+}
+watch(
+  () => props.taskId,
+  (id) => {
+    if (id) {
+      reply.value = '';
+      expandedProgress.value = false;
+      void load();
+    } else task.value = null;
+  },
+  { immediate: true },
+);
+// 这个任务有变化（比如 agent 报了进度）就刷新
+const off = onBoardEvent((e) => {
+  if (e.taskId && e.taskId === props.taskId) void load();
+});
+onUnmounted(off);
+
+const projectName = computed(
+  () => projectList.value.find((p) => p.id === task.value?.projectId)?.name ?? '',
+);
+
+type Act = {
+  action: string;
+  label: string;
+  kind?: 'primary' | 'danger';
+  ask?: string;
+  confirm?: string;
+  useReply?: boolean;
+};
+const ACTIONS: Record<TaskStatus, Act[]> = {
+  draft: [
+    { action: 'submit', label: '提交审核', kind: 'primary' },
+    { action: 'publish', label: '直接发布' },
+  ],
+  review: [
+    { action: 'approve', label: '通过', kind: 'primary' },
+    {
+      action: 'reject',
+      label: '退回（附意见）',
+      kind: 'danger',
+      ask: '退回意见（agent 或你自己下次会看到）',
+    },
+  ],
+  ready: [{ action: 'unpublish', label: '撤回为草稿' }],
+  in_progress: [
+    {
+      action: 'take_back',
+      label: '收回任务',
+      confirm: '收回后 agent 不能再改这个任务，任务回到可领取。确定收回？',
+    },
+  ],
+  blocked: [{ action: 'resume', label: '已处理，恢复', kind: 'primary', useReply: true }],
+  done: [
+    { action: 'reopen', label: '重开（附意见）', ask: '哪里不满意？会写进任务，agent 领取时看到' },
+  ],
+  cancelled: [],
+};
+const CANCELLABLE: TaskStatus[] = ['draft', 'review', 'ready', 'in_progress', 'blocked'];
+const EDITABLE: TaskStatus[] = ['draft', 'review', 'ready', 'in_progress', 'blocked'];
+
+async function run(a: Act) {
+  const t = task.value!;
+  let message: string | undefined;
+  try {
+    if (a.confirm)
+      await ElMessageBox.confirm(a.confirm, a.label, {
+        type: 'warning',
+        confirmButtonText: a.label,
+      });
+    if (a.ask) {
+      const r = await ElMessageBox.prompt(a.ask, a.label, {
+        inputType: 'textarea',
+        inputValidator: (v) => (v?.trim() ? true : '要写意见'),
+        confirmButtonText: '确定',
+      });
+      message = r.value.trim();
+    }
+    if (a.useReply && reply.value.trim()) message = `已处理，恢复：${reply.value.trim()}`;
+  } catch {
+    return; // 取消了
+  }
+  await act(a.action, { message, expectedVersion: t.version });
+}
+
+async function cancelTask() {
+  try {
+    await ElMessageBox.confirm('取消后任务不能再恢复，只能新建。确定取消？', '取消任务', {
+      type: 'warning',
+      confirmButtonText: '取消任务',
+      cancelButtonText: '再想想',
+    });
+  } catch {
+    return;
+  }
+  await act('cancel', { expectedVersion: task.value!.version });
+}
+
+async function act(action: string, body: object) {
+  try {
+    const r = await api<{ task: TaskDto }>(`/api/admin/tasks/${task.value!.id}/actions/${action}`, {
+      body,
+    });
+    ElMessage.success(`${r.task.code} 现在是“${STATUS_LABELS[r.task.status]}”`);
+    emit('changed', r.task);
+    await load();
+  } catch (e) {
+    ElMessage.error(
+      e instanceof ApiError && e.status === 409
+        ? '这个任务刚被改过（版本变了），已刷新，请再操作一次'
+        : (e as Error).message,
+    );
+    await load();
+  }
+}
+
+async function comment() {
+  try {
+    const r = await ElMessageBox.prompt('agent 下次查看这个任务或报进度时会看到', '留言给 agent', {
+      inputType: 'textarea',
+      inputValidator: (v) => (v?.trim() ? true : '写点什么'),
+    });
+    await api(`/api/admin/tasks/${task.value!.id}/comments`, { body: { body: r.value.trim() } });
+    await load();
+  } catch (e) {
+    if (e instanceof Error) ElMessage.error(e.message);
+  }
+}
+
+/** 时间线：新的在上；连续的进度合并成一条“报进度 ×N”。 */
+const timeline = computed(() => {
+  const out: (EventDto & { count?: number; span?: [string, string] })[] = [];
+  for (const e of [...events.value].reverse()) {
+    const prev = out[out.length - 1];
+    if (
+      !expandedProgress.value &&
+      e.type === 'progress' &&
+      prev?.type === 'progress' &&
+      prev.actor.agentId === e.actor.agentId
+    ) {
+      prev.count = (prev.count ?? 1) + 1;
+      prev.span = [e.at, prev.span?.[1] ?? prev.at];
+      continue;
+    }
+    out.push({ ...e });
+  }
+  return out;
+});
+const actorLabel = (e: EventDto) =>
+  e.actor.type === 'human' ? '你' : e.actor.type === 'system' ? '系统' : agentName(e.actor.agentId);
+const fmt = (iso: string) =>
+  new Date(iso).toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+const duration = computed(() => {
+  const t = task.value;
+  if (!t?.claimedAt || !t.doneAt) return '';
+  const m = Math.round((new Date(t.doneAt).getTime() - new Date(t.claimedAt).getTime()) / 60_000);
+  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+});
+const acceptanceLines = computed(() =>
+  (task.value?.acceptance ?? '')
+    .split('\n')
+    .map((l) => l.replace(/^\s*[-*]\s*(\[.\]\s*)?/, '').trim())
+    .filter(Boolean),
+);
+</script>
+
+<template>
+  <el-drawer
+    :model-value="!!taskId"
+    :size="'min(470px, 100vw)'"
+    :with-header="false"
+    append-to-body
+    @close="emit('close')"
+  >
+    <div v-if="loading || !task" v-loading="true" style="height: 200px" />
+    <div v-else class="d" data-test="task-drawer">
+      <div class="dh">
+        <div class="small muted">
+          {{ projectName }} · {{ task.code }} ·
+          <span class="pri" :class="task.priority">{{ task.priority }}</span>
+          <el-tag v-for="l in task.labels" :key="l" size="small" type="info" class="lab">{{
+            l
+          }}</el-tag>
+          <el-button class="x" text size="small" @click="emit('close')">关闭</el-button>
+        </div>
+        <div class="title">{{ task.title }}</div>
+        <span class="st" :style="{ background: statusColor(task.status) }" data-test="d-status">{{
+          STATUS_LABELS[task.status]
+        }}</span>
+        <AgentChip
+          v-if="task.claimedByAgentId"
+          :id="task.claimedByAgentId"
+          :name="agentName(task.claimedByAgentId)"
+          class="who"
+        />
+        <span v-else-if="task.assigneeAgentId" class="small muted who">
+          指派给 <AgentChip :id="task.assigneeAgentId" :name="agentName(task.assigneeAgentId)" />
+        </span>
+        <span v-if="duration" class="small muted"> · 用时 {{ duration }}</span>
+      </div>
+
+      <div class="db">
+        <!-- 进行中：进度和租约 -->
+        <div v-if="task.status === 'in_progress'" class="blk">
+          <h5>进度</h5>
+          <div>{{ task.lastProgress ?? '刚领取，还没报进度' }}</div>
+          <div class="ab-bar" style="margin: 6px 0 4px">
+            <b
+              :style="{
+                width: (task.progressPct ?? 0) + '%',
+                background: 'var(--ab-s-in_progress)',
+              }"
+            />
+          </div>
+          <div class="small" :class="leaseLeftMin(task.leaseExpiresAt) < 10 ? 'warn' : 'muted'">
+            {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} · 租约剩
+            {{ leaseLeftMin(task.leaseExpiresAt) }} 分钟（{{ fmt(task.leaseExpiresAt!) }} 到期）
+          </div>
+        </div>
+
+        <!-- 受阻：卡在哪、需要你做 + 回复框 -->
+        <template v-if="task.status === 'blocked' && task.block">
+          <div class="blk box-b">
+            <div class="bh">卡在哪</div>
+            <div>{{ task.block.reason }}</div>
+            <div class="bh" style="margin-top: 8px">需要你做</div>
+            <div>{{ task.block.need }}</div>
+          </div>
+          <div class="blk">
+            <h5>回复 agent（可选，恢复时一起带给它）</h5>
+            <el-input
+              v-model="reply"
+              type="textarea"
+              :rows="2"
+              placeholder="例如：路由已加好，域名是 s.xxx.com"
+            />
+          </div>
+        </template>
+
+        <!-- 已完成：完成报告 -->
+        <dl v-if="task.report" class="blk box-d" data-test="d-report">
+          <dt>摘要</dt>
+          <dd>{{ task.report.summary }}</dd>
+          <template v-if="task.report.details"
+            ><dt>做了什么</dt>
+            <dd class="pre">{{ task.report.details }}</dd></template
+          >
+          <template v-if="task.report.links?.length"
+            ><dt>PR / 文件</dt>
+            <dd>{{ task.report.links.join(' · ') }}</dd></template
+          >
+          <template v-if="task.report.tests"
+            ><dt>测试</dt>
+            <dd>{{ task.report.tests }}</dd></template
+          >
+          <template v-if="task.report.followups?.length">
+            <dt>遗留 / 建议后续</dt>
+            <dd>{{ task.report.followups.join('；') }}（已提议为新任务，在审核队列）</dd>
+          </template>
+        </dl>
+
+        <div class="blk">
+          <h5>说明</h5>
+          <div class="md">{{ task.description || '（没写说明）' }}</div>
+        </div>
+        <div v-if="acceptanceLines.length" class="blk">
+          <h5>验收标准</h5>
+          <div class="md">
+            <div v-for="(l, i) in acceptanceLines" :key="i">
+              {{ task.status === 'done' ? '☑' : '☐' }} {{ l }}
+            </div>
+          </div>
+        </div>
+
+        <div class="blk">
+          <h5>
+            时间线
+            <a
+              v-if="events.some((e) => e.type === 'progress')"
+              class="small"
+              @click="expandedProgress = !expandedProgress"
+            >
+              {{ expandedProgress ? '合并进度' : '展开全部进度' }}
+            </a>
+          </h5>
+          <ul class="tl" data-test="d-timeline">
+            <li v-for="e in timeline" :key="e.id" :class="e.actor.type">
+              <b>{{ actorLabel(e) }}</b>
+              {{ e.type === 'progress' && e.count ? `报进度 ×${e.count}` : e.message }}
+              <span v-if="e.from && e.to && e.from !== e.to" class="muted"
+                >（{{ STATUS_LABELS[e.from] }} → {{ STATUS_LABELS[e.to] }}）</span
+              >
+              <div class="tm">
+                {{
+                  e.span
+                    ? `${fmt(e.span[0])} – ${fmt(e.span[1])}`
+                    : `${fmt(e.at)} · ${relTime(e.at)}`
+                }}
+              </div>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="df">
+        <el-button
+          v-for="a in ACTIONS[task.status]"
+          :key="a.action"
+          :type="a.kind === 'primary' ? 'primary' : a.kind === 'danger' ? 'danger' : undefined"
+          :plain="a.kind === 'danger'"
+          :data-test="`act-${a.action}`"
+          @click="run(a)"
+          >{{ a.label }}</el-button
+        >
+        <el-button
+          v-if="EDITABLE.includes(task.status)"
+          data-test="act-edit"
+          @click="editing = true"
+          >编辑</el-button
+        >
+        <el-button v-if="task.status !== 'cancelled'" @click="comment">留言</el-button>
+        <el-button
+          v-if="CANCELLABLE.includes(task.status)"
+          type="danger"
+          link
+          class="cancel"
+          data-test="act-cancel"
+          @click="cancelTask"
+          >取消任务</el-button
+        >
+      </div>
+    </div>
+    <TaskForm
+      v-model="editing"
+      :task="task"
+      @saved="
+        (t) => {
+          emit('changed', t);
+          load();
+        }
+      "
+    />
+  </el-drawer>
+</template>
+
+<style scoped>
+.d {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  margin: -20px;
+}
+.dh {
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid var(--ab-line2);
+}
+.x {
+  float: right;
+}
+.lab {
+  margin-left: 4px;
+}
+.title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 4px 0 6px;
+  word-break: break-word;
+}
+.st {
+  display: inline-flex;
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  color: #fff;
+}
+.who {
+  margin-left: 6px;
+}
+.db {
+  padding: 14px 18px;
+  overflow: auto;
+  flex: 1;
+}
+.df {
+  padding: 10px 18px;
+  border-top: 1px solid var(--ab-line2);
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.df .el-button + .el-button {
+  margin-left: 0;
+}
+.cancel {
+  margin-left: auto !important;
+}
+.blk {
+  margin-bottom: 14px;
+}
+h5 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--ab-muted);
+  font-weight: 600;
+  display: flex;
+  gap: 8px;
+}
+h5 a {
+  font-weight: 400;
+  cursor: pointer;
+}
+.md {
+  background: #fafbfc;
+  border: 1px solid var(--ab-line2);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.box-b {
+  background: #fff5f5;
+  border: 1px solid #ffc9c9;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.bh {
+  font-weight: 700;
+  color: var(--ab-s-blocked);
+  margin-bottom: 4px;
+}
+.box-d {
+  background: #ebfbee;
+  border: 1px solid #b2f2bb;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 0;
+}
+.box-d dt {
+  font-size: 12px;
+  color: var(--ab-s-done);
+  font-weight: 700;
+  margin-top: 6px;
+}
+.box-d dt:first-child {
+  margin-top: 0;
+}
+.box-d dd {
+  margin: 1px 0 0;
+  font-size: 13px;
+}
+.pre {
+  white-space: pre-wrap;
+}
+.warn {
+  color: var(--ab-s-review);
+}
+.tl {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--ab-line2);
+}
+.tl li {
+  position: relative;
+  padding: 0 0 9px 10px;
+  font-size: 12px;
+}
+.tl li::before {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--ab-muted);
+}
+.tl li.agent::before {
+  border-color: var(--ab-s-in_progress);
+}
+.tl li.human::before {
+  border-color: var(--ab-brand);
+}
+.tl li.system::before {
+  border-color: var(--ab-s-review);
+}
+.tm {
+  color: var(--ab-muted);
+  font-size: 11px;
+}
+.pri {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid;
+}
+.pri.P0 {
+  color: #e03131;
+  border-color: #ffc9c9;
+}
+.pri.P1 {
+  color: #f08c00;
+  border-color: #ffe8cc;
+}
+.pri.P2 {
+  color: #868e96;
+  border-color: #e9ecef;
+}
+</style>

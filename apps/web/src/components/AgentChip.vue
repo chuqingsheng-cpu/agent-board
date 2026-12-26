@@ -2,14 +2,16 @@
 import { computed } from 'vue';
 import { avatarColor } from '@/status';
 
-const props = defineProps<{ id: string; name: string; showName?: boolean }>();
+const props = withDefaults(defineProps<{ id: string; name: string; showName?: boolean }>(), {
+  showName: true,
+});
 const color = computed(() => avatarColor(props.id));
 </script>
 
 <template>
   <span class="ag" :title="name">
     <i :style="{ background: color }">{{ name.slice(0, 1).toUpperCase() }}</i>
-    <span v-if="showName !== false" class="n">{{ name }}</span>
+    <span v-if="showName" class="n">{{ name }}</span>
   </span>
 </template>
 

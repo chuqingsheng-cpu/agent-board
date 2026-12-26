@@ -10,9 +10,12 @@ import {
   disconnectStream,
   live,
   loadOverview,
+  newTask,
+  openNewTask,
   setToasts,
   toastsOn,
 } from '@/store';
+import TaskForm from './TaskForm.vue';
 
 /** 整体框架：左侧导航（含项目列表和状态点）+ 顶栏；手机上左侧栏变底部标签栏（设计稿第 1、10 节）。 */
 defineProps<{ title: string }>();
@@ -101,6 +104,14 @@ async function toggleToasts() {
       <header class="top">
         <h3>{{ title }}</h3>
         <slot name="top" />
+        <el-button
+          type="primary"
+          class="new"
+          data-test="new-task"
+          @click="openNewTask((route.params.id as string) || null)"
+        >
+          ＋ 新建任务
+        </el-button>
         <span
           class="live"
           :class="{ off: !live }"
@@ -125,6 +136,8 @@ async function toggleToasts() {
       </div>
       <main class="body"><slot /></main>
     </div>
+
+    <TaskForm v-model="newTask.open" :project-id="newTask.projectId" />
 
     <nav class="tabbar">
       <router-link to="/" :class="{ on: isOn('/') }">▦<br />总览</router-link>
@@ -257,8 +270,10 @@ async function toggleToasts() {
   font-size: 15px;
   white-space: nowrap;
 }
-.live {
+.new {
   margin-left: auto;
+}
+.live {
   font-size: 12px;
   color: var(--ab-s-done);
   display: flex;

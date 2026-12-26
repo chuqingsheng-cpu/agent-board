@@ -1,7 +1,7 @@
 import { ElMessage } from 'element-plus';
 import { reactive, ref } from 'vue';
 import { api } from './api/http';
-import type { BoardEvent, Overview } from './api/types';
+import type { AgentDto, BoardEvent, Overview, ProjectDto } from './api/types';
 
 /** 全站共用的总览数据：侧栏的项目列表和首页都读它，收到实时推送后重新拉。 */
 export const board = reactive<{
@@ -97,3 +97,27 @@ export function disconnectStream() {
   source = null;
   live.value = false;
 }
+
+// ---------- agents 和项目列表（看板、表单要用名字） ----------
+
+export const agents = ref<AgentDto[]>([]);
+export const projectList = ref<ProjectDto[]>([]);
+
+export async function loadAgents() {
+  agents.value = (await api<{ agents: AgentDto[] }>('/api/admin/agents')).agents;
+}
+export async function loadProjects() {
+  projectList.value = (await api<{ projects: ProjectDto[] }>('/api/admin/projects')).projects;
+}
+export const agentName = (id: string | null) =>
+  id ? (agents.value.find((a) => a.id === id)?.name ?? 'agent') : '';
+
+/** 新建任务弹窗：全站任何地方都能打开，在项目看板里打开时默认选中该项目。 */
+export const newTask = reactive<{ open: boolean; projectId: string | null }>({
+  open: false,
+  projectId: null,
+});
+export const openNewTask = (projectId: string | null = null) => {
+  newTask.projectId = projectId;
+  newTask.open = true;
+};

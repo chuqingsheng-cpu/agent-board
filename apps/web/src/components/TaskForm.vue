@@ -1,0 +1,214 @@
+<script setup lang="ts">
+import { ElMessage } from 'element-plus';
+import { computed, reactive, ref, watch } from 'vue';
+import { api, ApiError } from '@/api/http';
+import type { TaskDto } from '@/api/types';
+import { agents, loadAgents, loadProjects, projectList } from '@/store';
+
+/**
+ * 新建 / 编辑任务（设计稿第 5 节）。
+ * 新建有三个去向：存草稿、提交审核、直接发布。编辑带版本号，被别人改过会提示刷新。
+ */
+const props = defineProps<{
+  modelValue: boolean;
+  task?: TaskDto | null;
+  projectId?: string | null;
+}>();
+const emit = defineEmits<{ 'update:modelValue': [v: boolean]; saved: [t: TaskDto] }>();
+
+const form = reactive({
+  title: '',
+  projectId: '',
+  priority: 'P1' as 'P0' | 'P1' | 'P2',
+  assigneeAgentId: '' as string,
+  description: '',
+  acceptance: '',
+  labels: [] as string[],
+});
+const busy = ref(false);
+const error = ref('');
+const isEdit = computed(() => !!props.task);
+
+watch(
+  () => props.modelValue,
+  async (open) => {
+    if (!open) return;
+    error.value = '';
+    await Promise.all([loadProjects(), loadAgents()]);
+    const t = props.task;
+    Object.assign(form, {
+      title: t?.title ?? '',
+      projectId:
+        t?.projectId ??
+        props.projectId ??
+        projectList.value.find((p) => p.status === 'active')?.id ??
+        '',
+      priority: t?.priority ?? 'P1',
+      assigneeAgentId: t?.assigneeAgentId ?? '',
+      description: t?.description ?? '',
+      acceptance: t?.acceptance ?? '',
+      labels: [...(t?.labels ?? [])],
+    });
+  },
+  { immediate: true },
+);
+
+/** 指派只列有这个项目权限、没停用的 agent。 */
+const assignable = computed(() =>
+  agents.value.filter((a) => !a.disabled && a.projectIds.includes(form.projectId)),
+);
+
+async function save(mode?: 'draft' | 'submit' | 'publish') {
+  if (!form.title.trim()) {
+    error.value = '标题不能为空';
+    return;
+  }
+  busy.value = true;
+  error.value = '';
+  const body = {
+    title: form.title.trim(),
+    priority: form.priority,
+    assigneeAgentId: form.assigneeAgentId || null,
+    description: form.description,
+    acceptance: form.acceptance,
+    labels: form.labels,
+  };
+  try {
+    const res = isEdit.value
+      ? await api<{ task: TaskDto }>(`/api/admin/tasks/${props.task!.id}`, {
+          method: 'PATCH',
+          body: { ...body, expectedVersion: props.task!.version },
+        })
+      : await api<{ task: TaskDto }>('/api/admin/tasks', {
+          body: { ...body, projectId: form.projectId, mode },
+        });
+    ElMessage.success(
+      isEdit.value
+        ? '已保存'
+        : { draft: '已存为草稿', submit: '已提交审核', publish: '已发布，agent 现在能领' }[mode!],
+    );
+    emit('saved', res.task);
+    emit('update:modelValue', false);
+  } catch (e) {
+    error.value =
+      e instanceof ApiError && e.status === 409
+        ? '这个任务刚被别人改过，请关掉重新打开再改'
+        : (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+
+<template>
+  <el-dialog
+    :model-value="modelValue"
+    :title="isEdit ? `编辑 ${task!.code}` : '新建任务'"
+    width="min(600px, 96vw)"
+    class="ab-form"
+    append-to-body
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+    <el-form label-position="top" @submit.prevent>
+      <el-form-item label="标题" required>
+        <el-input
+          v-model="form.title"
+          maxlength="200"
+          placeholder="一句话说清楚要做什么"
+          data-test="f-title"
+        />
+      </el-form-item>
+      <div class="g3">
+        <el-form-item label="项目" required>
+          <el-select v-model="form.projectId" :disabled="isEdit" data-test="f-project">
+            <el-option
+              v-for="p in projectList"
+              :key="p.id"
+              :label="p.status === 'paused' ? `${p.name}（已暂停）` : p.name"
+              :value="p.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="优先级">
+          <el-select v-model="form.priority">
+            <el-option label="P0 紧急" value="P0" />
+            <el-option label="P1 普通" value="P1" />
+            <el-option label="P2 不急" value="P2" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="指派（可选）">
+          <el-select v-model="form.assigneeAgentId" clearable placeholder="不指派，谁空谁领">
+            <el-option v-for="a in assignable" :key="a.id" :label="a.name" :value="a.id" />
+          </el-select>
+        </el-form-item>
+      </div>
+      <el-form-item label="说明（Markdown）">
+        <el-input
+          v-model="form.description"
+          type="textarea"
+          :autosize="{ minRows: 4, maxRows: 12 }"
+        />
+        <div class="hint">这段文字会原样交给 agent，当作它的工作指令。</div>
+      </el-form-item>
+      <el-form-item label="验收标准（每行一条，agent 完成时要逐条勾）">
+        <el-input
+          v-model="form.acceptance"
+          type="textarea"
+          :autosize="{ minRows: 2, maxRows: 8 }"
+        />
+      </el-form-item>
+      <el-form-item label="标签">
+        <el-select
+          v-model="form.labels"
+          multiple
+          filterable
+          allow-create
+          default-first-option
+          :reserve-keyword="false"
+          placeholder="输入后回车添加"
+        />
+      </el-form-item>
+    </el-form>
+    <div v-if="error" class="err">{{ error }}</div>
+    <template #footer>
+      <el-button style="margin-right: auto" @click="emit('update:modelValue', false)"
+        >取消</el-button
+      >
+      <template v-if="isEdit">
+        <el-button type="primary" :loading="busy" @click="save()">保存</el-button>
+      </template>
+      <template v-else>
+        <el-button :loading="busy" data-test="f-draft" @click="save('draft')">存草稿</el-button>
+        <el-button :loading="busy" data-test="f-submit" @click="save('submit')">提交审核</el-button>
+        <el-button type="primary" :loading="busy" data-test="f-publish" @click="save('publish')"
+          >直接发布</el-button
+        >
+      </template>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.g3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.hint {
+  font-size: 11px;
+  color: var(--ab-muted);
+  margin-top: 3px;
+}
+.err {
+  color: var(--ab-s-blocked);
+  font-size: 13px;
+}
+:deep(.el-dialog__footer) {
+  display: flex;
+}
+@media (max-width: 767px) {
+  .g3 {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
