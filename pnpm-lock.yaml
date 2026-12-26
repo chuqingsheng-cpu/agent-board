@@ -53,6 +53,9 @@ importers:
       agent-board-mcp:
         specifier: workspace:*
         version: link:../../packages/mcp
+      express:
+        specifier: ^5.2.1
+        version: 5.2.1
       pg:
         specifier: ^8.23.1
         version: 8.23.1

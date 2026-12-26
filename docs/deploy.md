@@ -2,15 +2,32 @@
 
 公告板放在一个**新建的、只给它用的** CloudBase 环境里，不和序拍匠合用。架构：
 
-| 部分     | 放哪                                     | 说明                                                                              |
-| -------- | ---------------------------------------- | --------------------------------------------------------------------------------- |
-| 服务端   | HTTP 云函数 `ab-server`（Node 24）       | 网页接口 `/api`、agent 接口 `/api/agent`、远程 MCP `/mcp`。按调用计费，空闲缩到 0 |
-| 定时任务 | 事件函数 `ab-cron`，每 5 分钟            | 把 30 分钟没报进度的任务放回可领取，清理旧的登录失败记录                          |
-| 网页     | 静态托管                                 | `apps/web/dist`                                                                   |
-| 数据库   | 云数据库 PostgreSQL（共享版）            | 没有直连，服务端经 HTTPS 调数据库函数 `ab_rpc_query`（`DB_DRIVER=cloudbase-rpc`） |
-| 域名     | HTTP 访问服务绑一个子域名（要 ICP 备案） | `/api`、`/mcp` 转到 `ab-server`，其他走静态托管                                   |
+| 部分     | 放哪                                                | 说明                                                                              |
+| -------- | --------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 服务端   | HTTP 云函数 `ab-server`（Node 24）                  | 网页接口 `/api`、agent 接口 `/api/agent`、远程 MCP `/mcp`。按调用计费，空闲缩到 0 |
+| 定时任务 | 事件函数 `ab-cron`，每 5 分钟                       | 把 30 分钟没报进度的任务放回可领取，清理旧的登录失败记录                          |
+| 网页     | 由 `ab-server` 顺带提供                             | `apps/web/dist` 打进云函数包                                                      |
+| 数据库   | 云数据库 PostgreSQL（共享版）                       | 没有直连，服务端经 HTTPS 调数据库函数 `ab_rpc_query`（`DB_DRIVER=cloudbase-rpc`） |
+| 域名     | HTTP 访问服务（先用默认域名，之后绑备案过的子域名） | `/` 全部转到 `ab-server`，透传路径                                                |
 
 云函数上没有常驻进程，所以网页不用推送，改成每 10 秒自动刷新（顶栏显示“自动刷新”）。
+
+## 推荐：用 GitHub 一键部署
+
+部署流程在 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)：装数据库函数、建表、打包、部署两个云函数、配网关路由、冒烟测试，一次做完。腾讯云的密钥只存在 GitHub 里。
+
+1. 在新环境的控制台开通**云数据库 PostgreSQL**，再在“环境配置 → API Key”建一个服务端用的 API Key。
+2. 仓库 Settings → Secrets and variables → Actions → New repository secret，填两个：
+   - `CLOUDBASE_API_KEY`：上一步的 API Key
+   - `ADMIN_PASSWORD`：网页管理员密码，至少 8 位（部署时自动生成哈希，账号默认 `admin`）
+3. 仓库 Actions → deploy → Run workflow（分支选 main）。跑完后页面摘要里会写公告板地址，先用环境默认域名访问。
+4. 绑了备案过的自定义域名后，在 Variables 里加 `BOARD_URL`（例如 `https://board.你的域名.com`）再跑一次，定时任务会改用这个地址。
+
+会话密钥和定时任务密钥从 API Key 自动派生，不用另外保管；换 API Key 后要重新登录网页。如果第 3 步在“登录 CloudBase”或“数据库函数”报权限不够，再加两个 Secrets：`TENCENTCLOUD_SECRETID`、`TENCENTCLOUD_SECRETKEY`（建议用只给 CloudBase 权限的子账号），流程会改用它们登录。
+
+网页由 `ab-server` 顺带提供（网关只要一条 `/` 路由），不再用静态托管。
+
+下面是在自己电脑上手动部署的做法，GitHub 部署不需要看。
 
 ## 0. 本机准备（一次）
 
@@ -56,17 +73,15 @@ pnpm --filter @ab/server hash-password       # 输入管理员密码，得到 AD
 
 `PORT=9000`、`NODE_ENV=production`、`SERVERLESS=true`、`REALTIME=poll`、`DB_DRIVER=cloudbase-rpc` 由 `scf_bootstrap` 自动设好，不用填。
 
-## 4. 部署网页、绑域名
+## 4. 配网关路由、绑域名
+
+网页已经打进 `ab-server` 的包里，不用单独部署。
 
 ```powershell
-.\scripts\cloudbase.ps1 -Action deploy-web
+tcb gateway route add -e <环境ID> --path / --target function:ab-server --path-transmission
 ```
 
-控制台 → HTTP 访问服务：
-
-1. 绑定自定义子域名（例如 `board.你的域名.com`，要 ICP 备案）并配好证书。
-2. 加路由：`/api` → 云函数 `ab-server`，`/mcp` → 云函数 `ab-server`，都**透传路径**、**关掉 CloudBase 自带鉴权**（公告板自己校验登录和令牌）。
-3. `/` 走静态托管。网页是单页应用，静态托管的 404 页面设成 `index.html`，刷新 `/p/...` 这类地址才不会 404。
+`/` 全部交给 `ab-server`，透传路径，不开 CloudBase 自带鉴权（公告板自己校验登录和令牌）。先用环境默认域名访问；有了备案过的子域名后，控制台 → HTTP 访问服务绑定域名和证书，再把路由加到这个域名上（`-d board.你的域名.com`）。
 
 ## 5. 部署定时任务
 
@@ -76,7 +91,7 @@ pnpm --filter @ab/server hash-password       # 输入管理员密码，得到 AD
 
 在 `ab-cron` 的函数配置里设：`BOARD_URL` = `https://board.你的域名.com`，`CRON_SECRET` = 和 `ab-server` 一样。定时触发器（每 5 分钟）写在 `cloudbaserc.json` 里，部署时一起建好；控制台里可以手动测一次，返回 `{"expired":0}` 就对了。
 
-以后三样一起更新：`.\scripts\cloudbase.ps1 -Action deploy-all`。
+以后一起更新：`.\scripts\cloudbase.ps1 -Action deploy-all`。
 
 ## 6. 验证
 

@@ -11,7 +11,9 @@ import { testDb } from './helpers';
 export const ADMIN_PASSWORD = 'correct-horse-9';
 
 /** 起一个完整的 Nest 应用，数据库换成测试库，管理员密码固定。 */
-export async function testApp(): Promise<{ app: INestApplication; db: Db }> {
+export async function testApp(
+  opts: { beforeInit?: (app: INestApplication) => void } = {},
+): Promise<{ app: INestApplication; db: Db }> {
   const db = await testDb();
   const cfg: AuthConfig = {
     username: 'admin',
@@ -26,6 +28,7 @@ export async function testApp(): Promise<{ app: INestApplication; db: Db }> {
     .useValue(cfg)
     .compile();
   const app = mod.createNestApplication({ logger: false });
+  opts.beforeInit?.(app);
   await app.init();
   return { app, db };
 }
