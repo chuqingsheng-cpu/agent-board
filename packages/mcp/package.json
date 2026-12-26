@@ -1,0 +1,38 @@
+{
+  "name": "agent-board-mcp",
+  "version": "0.1.0",
+  "description": "AI agents 任务公告板的 MCP 服务（stdio）：领任务、报进度、交完成报告",
+  "license": "UNLICENSED",
+  "type": "module",
+  "bin": {
+    "agent-board-mcp": "dist/stdio.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "~5.9.2",
+    "vitest": "~2.1.9"
+  }
+}

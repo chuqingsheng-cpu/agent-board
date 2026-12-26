@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@ab/shared': fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url)),
+      'agent-board-mcp': fileURLToPath(new URL('../../packages/mcp/src/index.ts', import.meta.url)),
     },
   },
   test: {

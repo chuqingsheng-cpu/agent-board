@@ -84,6 +84,17 @@ export class TaskStore {
     return t ?? null;
   }
 
+  /** 按 id 或编号（T-0042、t-42、42）找任务。 */
+  async find(ref: string): Promise<TaskRow | null> {
+    const s = ref.trim();
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s))
+      return this.get(s);
+    const m = /^(?:t-?)?(\d{1,12})$/i.exec(s);
+    if (!m) return null;
+    const [t] = await this.db.query<TaskRow>('SELECT * FROM ab_tasks WHERE seq = $1', [m[1]]);
+    return t ?? null;
+  }
+
   events(taskId: string): Promise<TaskEventRow[]> {
     return this.db.query<TaskEventRow>(
       'SELECT * FROM ab_task_events WHERE task_id = $1 ORDER BY id',
