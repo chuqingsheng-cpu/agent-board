@@ -2,7 +2,7 @@
 // 用法（仓库根目录）：node scripts/build-scf.mjs
 // 预编译成 JS，再用 esbuild 打成一个文件（不带 node_modules），加上网页和 scf_bootstrap。
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +21,8 @@ run(pnpm, ['--filter', '@ab/shared', '--filter', 'agent-board-mcp', 'build']);
 rmSync(join(root, 'apps/server/dist'), { recursive: true, force: true });
 run(pnpm, ['--filter', '@ab/server', '--filter', '@ab/web', 'build']);
 
-// 2. 打成单个文件：不带 node_modules，包从约 47MB 降到约 5MB，上传快、冷启动也快。
+// 2. 打成单个文件并压缩：不带 node_modules，zip 后约 1.1MB。
+//    GitHub 的机器连不上上海的 COS，只能走 1.5MB 以内的直接上传（tcb --deployMode zip）。
 //    Nest 按需加载的可选模块、pg 的原生驱动和 PGlite 线上用不到，不打进去。
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -33,6 +34,9 @@ await build({
   platform: 'node',
   target: 'node22',
   format: 'cjs',
+  // 压缩，但保留类名（Nest 的依赖注入和日志要用）
+  minify: true,
+  keepNames: true,
   legalComments: 'none',
   logLevel: 'warning',
   external: [
@@ -80,4 +84,20 @@ try {
 } catch {
   /* Windows 忽略 */
 }
-console.log(`\n打包好了：${out}\n下一步：tcb fn deploy ab-server -e <环境ID> --httpFn --force`);
+// zip 后要在 1.5MB 以内（tcb 直接上传的上限），超了就提前报错
+try {
+  const zip = join(root, 'cloudfunctions', 'ab-server.zip');
+  rmSync(zip, { force: true });
+  execFileSync('zip', ['-qr9', zip, '.'], { cwd: out });
+  const size = statSync(zip).size;
+  rmSync(zip, { force: true });
+  console.log(`zip 后 ${(size / 1024).toFixed(0)} KB`);
+  if (size > 1.45 * 1024 * 1024)
+    throw new Error(`云函数包 zip 后 ${(size / 1048576).toFixed(2)}MB，超过 1.5MB 直接上传上限`);
+} catch (e) {
+  if (e.code !== 'ENOENT') throw e;
+  console.log('本机没有 zip 命令，跳过大小检查');
+}
+console.log(
+  `\n打包好了：${out}\n下一步：tcb fn deploy ab-server -e <环境ID> --httpFn --force --deployMode zip`,
+);

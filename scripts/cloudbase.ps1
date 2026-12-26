@@ -42,10 +42,10 @@ switch ($Action) {
   }
   'deploy-server' {
     Invoke-Step { node (Join-Path $root 'scripts/build-scf.mjs') }
-    Invoke-Step { & $tcb fn deploy ab-server -e $envId --httpFn --force }
+    Invoke-Step { & $tcb fn deploy ab-server -e $envId --httpFn --force --deployMode zip }
   }
   'deploy-cron' {
-    Invoke-Step { & $tcb fn deploy ab-cron -e $envId --force }
+    Invoke-Step { & $tcb fn deploy ab-cron -e $envId --force --deployMode zip }
   }
   'deploy-all' {
     & $PSCommandPath -Action deploy-server

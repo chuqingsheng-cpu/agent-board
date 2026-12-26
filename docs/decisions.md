@@ -45,3 +45,4 @@
 - 2026-12-26 · 数据库函数 `ab_rpc_query` 由部署流程用 `tcb db execute` 自动装（用默认角色；`--role postgres` 在新环境里对应不到实际角色，第一次部署时报错）（重复执行没影响），不用手动去 SQL 编辑器。
 - 2026-12-26 · 再次确认：只用云函数（`ab-server` HTTP 云函数、`ab-cron` 定时函数），不用云托管（你说的）。网关路由指向 `function:ab-server`，部署流程里没有任何云托管步骤。
 - 2026-12-26 · 云函数包用 esbuild 打成一个 `main.js`（约 5MB，加网页约 6MB），不再带 `node_modules`（原来约 47MB）：前几次部署都卡在上传约 6 分钟后失败，小包上传快，冷启动也快。Nest 的可选模块、`pg-native`、PGlite 不打进去。
+- 2026-12-26 · 云函数包压缩到 zip 后约 1.1MB，用 `tcb fn deploy --deployMode zip` 直接上传：GitHub 的机器连不上上海的 COS（第五次部署日志：上传 `cos.ap-shanghai.myqcloud.com` 超时），直接上传上限 1.5MB，打包脚本超了会提前报错。
