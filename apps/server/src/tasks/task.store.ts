@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   LEASE_MINUTES,
   TransitionError,
@@ -8,6 +8,7 @@ import {
 } from '@ab/shared';
 import { DB } from '../db/db.module';
 import type { Db, Queryable } from '../db/db';
+import { EventBus, type BoardEvent } from '../events/event-bus';
 import {
   SYSTEM,
   type Actor,
@@ -30,14 +31,50 @@ export interface ActOptions {
   assigneeAgentId?: string | null;
 }
 
-type CreateMode = 'draft' | 'submit' | 'publish';
+export type CreateMode = 'draft' | 'submit' | 'publish';
+
+export interface TaskEdit {
+  title?: string;
+  descriptionMd?: string;
+  acceptanceMd?: string;
+  priority?: 'P0' | 'P1' | 'P2';
+  labels?: string[];
+  assigneeAgentId?: string | null;
+}
+
+const EDIT_COLUMNS: Record<keyof TaskEdit, [string, string]> = {
+  title: ['title', '标题'],
+  descriptionMd: ['description_md', '说明'],
+  acceptanceMd: ['acceptance_md', '验收标准'],
+  priority: ['priority', '优先级'],
+  labels: ['labels', '标签'],
+  assigneeAgentId: ['assignee_agent_id', '指派'],
+};
 
 /**
  * 任务的唯一写入口。所有状态变化都在一个事务里：查表校验 → 改任务（版本号 +1）→ 写事件。
+ * 事务提交后把变化推给网页（EventBus）。
  */
 @Injectable()
 export class TaskStore {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  private readonly pending = new WeakMap<Queryable, Omit<BoardEvent, 'at'>[]>();
+
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Optional() private readonly bus?: EventBus,
+  ) {}
+
+  /** 事务：提交成功后才推送这次的变化，回滚了就不推。 */
+  private async run<T>(fn: (q: Queryable) => Promise<T>): Promise<T> {
+    let list: Omit<BoardEvent, 'at'>[] = [];
+    const out = await this.db.tx(async (q) => {
+      list = [];
+      this.pending.set(q, list);
+      return fn(q);
+    });
+    for (const e of list) this.bus?.emit(e);
+    return out;
+  }
 
   // ---------- 读 ----------
 
@@ -59,7 +96,7 @@ export class TaskStore {
   createByHuman(input: NewTask, mode: CreateMode = 'draft'): Promise<TaskRow> {
     const status: TaskStatus = mode === 'draft' ? 'draft' : mode === 'submit' ? 'review' : 'ready';
     const msg = { draft: '建了草稿', submit: '建了任务并提交审核', publish: '直接发布' }[mode];
-    return this.db.tx(async (q) => {
+    return this.run(async (q) => {
       await this.assertProjectExists(q, input.projectId);
       const t = await this.insertTask(q, input, status, 'human', null);
       if (status === 'ready')
@@ -71,7 +108,7 @@ export class TaskStore {
 
   /** agent 提议任务：一律进待审核。 */
   proposeByAgent(agentId: string, input: NewTask): Promise<TaskRow> {
-    return this.db.tx(async (q) => {
+    return this.run(async (q) => {
       const agent = await this.activeAgent(q, agentId);
       if (!agent.project_ids.includes(input.projectId)) {
         throw new TransitionError('这个 agent 没有该项目的权限', 'not_allowed');
@@ -101,7 +138,7 @@ export class TaskStore {
 
   /** 原子领取：只有状态是可领取、项目在进行中、没指派或指派给自己、有项目权限时才成功。 */
   claim(taskId: string, agentId: string): Promise<TaskRow> {
-    return this.db.tx(async (q) => {
+    return this.run(async (q) => {
       await this.activeAgent(q, agentId);
       const [t] = await q.query<TaskRow>(
         `UPDATE ab_tasks t
@@ -138,7 +175,7 @@ export class TaskStore {
     if (pct !== undefined && (!Number.isInteger(pct) || pct < 0 || pct > 100)) {
       throw new TransitionError('百分比要是 0–100 的整数', 'invalid');
     }
-    return this.db.tx(async (q) => {
+    return this.run(async (q) => {
       await this.activeAgent(q, agentId);
       const [t] = await q.query<TaskRow>(
         `UPDATE ab_tasks
@@ -171,7 +208,7 @@ export class TaskStore {
   /** 你（human）和 agent 的其他动作：审核、退回、完成、受阻、放弃、收回、恢复、重开、取消…… */
   act(taskId: string, actor: Actor, action: TaskAction, opts: ActOptions = {}): Promise<TaskRow> {
     if (action === 'claim') return this.claim(taskId, actor.agentId!);
-    return this.db.tx(async (q) => {
+    return this.run(async (q) => {
       const [cur] = await q.query<TaskRow>('SELECT * FROM ab_tasks WHERE id = $1 FOR UPDATE', [
         taskId,
       ]);
@@ -214,10 +251,45 @@ export class TaskStore {
     });
   }
 
+  /** 你编辑任务内容（不改状态）。已完成、已取消的不能改，要改先重开。 */
+  edit(taskId: string, patch: TaskEdit, expectedVersion?: number): Promise<TaskRow> {
+    return this.run(async (q) => {
+      const [cur] = await q.query<TaskRow>('SELECT * FROM ab_tasks WHERE id = $1 FOR UPDATE', [
+        taskId,
+      ]);
+      if (!cur) throw new TransitionError('任务不存在', 'not_found');
+      if (expectedVersion !== undefined && expectedVersion !== cur.version) {
+        throw new TransitionError('任务已被别人改过，请刷新后再试', 'conflict');
+      }
+      if (cur.status === 'done' || cur.status === 'cancelled') {
+        throw new TransitionError('已完成或已取消的任务不能编辑，要改请先重开', 'not_allowed');
+      }
+      if (patch.title !== undefined && !patch.title.trim()) {
+        throw new TransitionError('标题不能为空', 'invalid');
+      }
+      const keys = (Object.keys(EDIT_COLUMNS) as (keyof TaskEdit)[]).filter(
+        (k) => patch[k] !== undefined,
+      );
+      if (!keys.length) return cur;
+      const assigns = keys.map((k, i) => `${EDIT_COLUMNS[k][0]} = $${i + 2}`).join(', ');
+      const values = keys.map((k) => (k === 'title' ? patch.title!.trim() : patch[k]));
+      const [t] = await q.query<TaskRow>(
+        `UPDATE ab_tasks SET ${assigns}, version = version + 1, updated_at = now()
+          WHERE id = $1 RETURNING *`,
+        [taskId, ...values],
+      );
+      const what = keys.map((k) => EDIT_COLUMNS[k][1]).join('、');
+      await this.event(q, taskId, { type: 'human' }, 'edited', null, null, `编辑了${what}`, {
+        fields: keys,
+      });
+      return t;
+    });
+  }
+
   /** 留言（你或 agent），不改状态。 */
   comment(taskId: string, actor: Actor, body: string): Promise<void> {
     if (!body?.trim()) throw new TransitionError('留言不能为空', 'invalid');
-    return this.db.tx(async (q) => {
+    return this.run(async (q) => {
       const cur = await this.getIn(q, taskId);
       if (!cur) throw new TransitionError('任务不存在', 'not_found');
       await this.event(q, taskId, actor, 'comment', null, null, body.trim());
@@ -226,7 +298,7 @@ export class TaskStore {
 
   /** 把租约过期的“进行中”放回“可领取”，返回被收回的任务 id。 */
   expireLeases(now: Date = new Date()): Promise<string[]> {
-    return this.db.tx(async (q) => {
+    return this.run(async (q) => {
       const rows = await q.query<{ id: string; agent: string; name: string | null }>(
         `WITH exp AS (
            SELECT t.id, t.claimed_by_agent_id AS agent
@@ -348,9 +420,10 @@ export class TaskStore {
     message: string,
     payload?: unknown,
   ) {
-    await q.query(
+    const [row] = await q.query<{ project_id: string }>(
       `INSERT INTO ab_task_events (task_id, actor_type, actor_id, type, from_status, to_status, message, payload)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING (SELECT project_id FROM ab_tasks WHERE id = $1) AS project_id`,
       [
         taskId,
         actor.type,
@@ -362,6 +435,15 @@ export class TaskStore {
         payload ? JSON.stringify(payload) : null,
       ],
     );
+    this.pending.get(q)?.push({
+      kind: 'task',
+      type,
+      taskId,
+      projectId: row?.project_id,
+      agentId: actor.agentId,
+      actorType: actor.type,
+      message,
+    });
   }
 
   private async getIn(q: Queryable, id: string) {

@@ -1,15 +1,25 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { AdminModule } from './admin/admin.module';
 import { AgentModule } from './agent/agent.module';
 import { AuthModule } from './auth/auth.module';
 import { DomainErrorFilter } from './common/errors.filter';
 import { DbModule } from './db/db.module';
+import { EventsModule } from './events/event-bus';
 import { HealthController } from './health.controller';
 import { ProjectsModule } from './projects/projects.module';
 import { TasksModule } from './tasks/tasks.module';
 
 @Module({
-  imports: [DbModule, AuthModule, ProjectsModule, TasksModule, AgentModule],
+  imports: [
+    DbModule,
+    EventsModule,
+    AuthModule,
+    ProjectsModule,
+    TasksModule,
+    AgentModule,
+    AdminModule,
+  ],
   controllers: [HealthController],
   providers: [{ provide: APP_FILTER, useClass: DomainErrorFilter }],
 })
