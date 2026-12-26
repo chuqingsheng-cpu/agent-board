@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  HttpException,
   Inject,
   MessageEvent,
   Param,
@@ -103,13 +104,70 @@ export class AdminController {
     return this.overview.get();
   }
 
-  /** 实时推送：任何任务变化都推一条；每 25 秒一个心跳，防止网关断开空闲连接。 */
+  /**
+   * 实时推送：任何任务变化都推一条；每 25 秒一个心跳，防止网关断开空闲连接。
+   * 云函数上（REALTIME=poll）没有常驻进程，返回 204，网页改用 /api/admin/events 定时拉。
+   */
   @Sse('stream')
   stream(): Observable<MessageEvent> {
+    if (process.env.REALTIME === 'poll') throw new HttpException('', 204);
     return merge(
       this.bus.events$.pipe(map((e) => ({ type: 'change', data: e }) as MessageEvent)),
       interval(25_000).pipe(map(() => ({ type: 'ping', data: {} }) as MessageEvent)),
     );
+  }
+
+  /**
+   * 定时拉取用：从数据库读 after 之后的任务事件，形状和推送的一样。
+   * 不带 after 时只返回当前的游标，不返回事件（网页第一次拉用）。
+   */
+  @Get('events')
+  async events(@Query('after') after?: string) {
+    if (!after || !/^\d+$/.test(after)) {
+      const [r] = await this.db.query<{ max: string | number | null }>(
+        'SELECT max(id) AS max FROM ab_task_events',
+      );
+      return { cursor: String(r?.max ?? 0), events: [] };
+    }
+    const rows = await this.db.query<{
+      id: string | number;
+      at: Date;
+      type: string;
+      actor_type: 'human' | 'agent' | 'system';
+      actor_id: string | null;
+      message: string | null;
+      task_id: string;
+      seq: string | number;
+      title: string;
+      project_id: string;
+      agent_name: string | null;
+    }>(
+      `SELECT e.id, e.at, e.type, e.actor_type, e.actor_id, e.message,
+              t.id AS task_id, t.seq, t.title, t.project_id, a.name AS agent_name
+         FROM ab_task_events e
+         JOIN ab_tasks t ON t.id = e.task_id
+         LEFT JOIN ab_agents a ON a.id::text = e.actor_id
+        WHERE e.id > $1
+        ORDER BY e.id
+        LIMIT 200`,
+      [after],
+    );
+    return {
+      cursor: rows.length ? String(rows[rows.length - 1].id) : after,
+      events: rows.map((r) => ({
+        kind: 'task',
+        type: r.type,
+        taskId: r.task_id,
+        taskCode: taskCode(r.seq),
+        taskTitle: r.title,
+        projectId: r.project_id,
+        agentId: r.actor_type === 'agent' ? (r.actor_id ?? undefined) : undefined,
+        agentName: r.agent_name ?? undefined,
+        actorType: r.actor_type,
+        message: r.message ?? undefined,
+        at: new Date(r.at).toISOString(),
+      })),
+    };
   }
 
   // ---------- 项目 ----------

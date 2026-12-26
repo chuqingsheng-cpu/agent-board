@@ -7,6 +7,7 @@ import { DomainErrorFilter } from './common/errors.filter';
 import { DbModule } from './db/db.module';
 import { EventsModule } from './events/event-bus';
 import { HealthController } from './health.controller';
+import { CronController } from './internal/cron.controller';
 import { ProjectsModule } from './projects/projects.module';
 import { TasksModule } from './tasks/tasks.module';
 
@@ -20,7 +21,7 @@ import { TasksModule } from './tasks/tasks.module';
     AgentModule,
     AdminModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, CronController],
   providers: [{ provide: APP_FILTER, useClass: DomainErrorFilter }],
 })
 export class AppModule {}

@@ -67,34 +67,84 @@ export function onBoardEvent(fn: (e: BoardEvent) => void) {
   return () => listeners.delete(fn);
 }
 
+/** 收到一条变化：闪一下项目卡片、弹提示、通知页面、合并刷新总览。推送和定时拉取都走这里。 */
+function handle(e: BoardEvent) {
+  live.value = true;
+  if (e.projectId) {
+    flashed.value = new Set([...flashed.value, e.projectId]);
+    setTimeout(() => {
+      flashed.value.delete(e.projectId!);
+      flashed.value = new Set(flashed.value);
+    }, 1500);
+  }
+  const text = toastsOn.value ? describeAgentEvent(e) : null;
+  if (text)
+    ElMessage({ message: text, type: e.type === 'block' ? 'warning' : 'info', duration: 3000 });
+  listeners.forEach((fn) => fn(e));
+  refreshSoon();
+}
+
+/** 定时拉取的间隔。云函数上没有常驻连接，用它代替推送。 */
+export const POLL_MS = 10_000;
+/** 现在是推送还是定时拉取（顶栏显示不同的字）。 */
+export const realtimeMode = ref<'sse' | 'poll'>('sse');
+
 let source: EventSource | null = null;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let cursor: string | null = null;
+
+async function pollOnce() {
+  try {
+    const r = await api<{ cursor: string; events: BoardEvent[] }>(
+      `/api/admin/events${cursor ? `?after=${cursor}` : ''}`,
+    );
+    cursor = r.cursor;
+    live.value = true;
+    r.events.forEach(handle);
+  } catch {
+    live.value = false;
+  }
+}
+
+function startPolling() {
+  if (realtimeMode.value === 'poll' && pollTimer) return;
+  realtimeMode.value = 'poll';
+  const loop = async () => {
+    // 标签页在后台时不拉，切回来马上拉一次
+    if (document.visibilityState === 'visible') await pollOnce();
+    pollTimer = setTimeout(loop, POLL_MS);
+  };
+  void loop();
+  document.addEventListener('visibilitychange', onVisible);
+}
+function onVisible() {
+  if (document.visibilityState === 'visible' && realtimeMode.value === 'poll') void pollOnce();
+}
+
 export function connectStream() {
-  if (source) return;
+  if (source || pollTimer) return;
   source = new EventSource('/api/admin/stream');
   source.onopen = () => (live.value = true);
-  source.onerror = () => (live.value = false); // 浏览器会自动重连
-  source.addEventListener('change', (msg) => {
-    const e = JSON.parse((msg as MessageEvent).data) as BoardEvent;
-    live.value = true;
-    if (e.projectId) {
-      flashed.value = new Set([...flashed.value, e.projectId]);
-      setTimeout(() => {
-        flashed.value.delete(e.projectId!);
-        flashed.value = new Set(flashed.value);
-      }, 1500);
+  source.onerror = () => {
+    live.value = false;
+    // 网络抖动时浏览器会自动重连（CONNECTING）；服务端回了非 200（云函数上回 204）时会彻底关掉（CLOSED），
+    // 这时改成定时拉取
+    if (source?.readyState === EventSource.CLOSED) {
+      source = null;
+      startPolling();
     }
-    const text = toastsOn.value ? describeAgentEvent(e) : null;
-    if (text)
-      ElMessage({ message: text, type: e.type === 'block' ? 'warning' : 'info', duration: 3000 });
-    listeners.forEach((fn) => fn(e));
-    refreshSoon();
-  });
+  };
+  source.addEventListener('change', (msg) => handle(JSON.parse((msg as MessageEvent).data)));
   source.addEventListener('ping', () => (live.value = true));
 }
 
 export function disconnectStream() {
   source?.close();
   source = null;
+  clearTimeout(pollTimer);
+  pollTimer = undefined;
+  cursor = null;
+  document.removeEventListener('visibilitychange', onVisible);
   live.value = false;
 }
 

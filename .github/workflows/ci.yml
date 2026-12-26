@@ -30,3 +30,8 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
+      # 线上用 CloudBase 共享版 PostgreSQL（经 HTTPS 调用），服务端测试在模拟的 CloudBase 网关上再跑一遍
+      - run: pnpm --filter @ab/server test
+        env:
+          TEST_DATABASE_URL: ''
+          TEST_DB_DRIVER: cloudbase-rpc

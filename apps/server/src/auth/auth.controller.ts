@@ -21,8 +21,10 @@ const WEEK = 7 * 24 * 3600;
 
 @Controller('api/admin')
 export class AuthController {
-  private readonly limiter = new LoginLimiter();
-  constructor(@Inject(AUTH_CONFIG) private readonly cfg: AuthConfig) {}
+  constructor(
+    @Inject(AUTH_CONFIG) private readonly cfg: AuthConfig,
+    private readonly limiter: LoginLimiter,
+  ) {}
 
   @Post('login')
   @HttpCode(200)
@@ -32,7 +34,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const key = `${req.ip}|${body.username ?? ''}`;
-    const wait = this.limiter.lockedFor(key);
+    const wait = await this.limiter.lockedFor(key);
     if (wait) throw new HttpException(`输错次数太多，请 ${Math.ceil(wait / 60)} 分钟后再试`, 429);
     const ok =
       body.username === this.cfg.username &&
@@ -41,10 +43,10 @@ export class AuthController {
         ? await verifyPassword(body.password, this.cfg.passwordHash)
         : body.password === this.cfg.devPassword);
     if (!ok) {
-      this.limiter.fail(key);
+      await this.limiter.fail(key);
       throw new HttpException('账号或密码不对', 401);
     }
-    this.limiter.ok(key);
+    await this.limiter.ok(key);
     const value = signSession(
       { u: this.cfg.username, exp: Math.floor(Date.now() / 1000) + WEEK },
       this.cfg.sessionSecret,

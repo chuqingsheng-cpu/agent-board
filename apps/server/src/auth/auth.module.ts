@@ -4,6 +4,7 @@ import { AgentsService } from './agents.service';
 import { AUTH_CONFIG, loadAuthConfig } from './auth.config';
 import { AuthController } from './auth.controller';
 import { AdminGuard, AgentGuard } from './guards';
+import { LoginLimiter } from './login.limiter';
 
 @Global()
 @Module({
@@ -13,7 +14,8 @@ import { AdminGuard, AgentGuard } from './guards';
     AgentsService,
     AdminGuard,
     AgentGuard,
+    LoginLimiter,
   ],
-  exports: [AUTH_CONFIG, AgentsService, AdminGuard, AgentGuard],
+  exports: [AUTH_CONFIG, AgentsService, AdminGuard, AgentGuard, LoginLimiter],
 })
 export class AuthModule {}

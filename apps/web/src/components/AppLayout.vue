@@ -9,6 +9,7 @@ import {
   connectStream,
   disconnectStream,
   live,
+  realtimeMode,
   loadOverview,
   newTask,
   openNewTask,
@@ -115,9 +116,17 @@ async function toggleToasts() {
         <span
           class="live"
           :class="{ off: !live }"
-          :title="live ? '实时连接正常' : '实时连接断开，正在重连'"
+          :title="
+            live
+              ? realtimeMode === 'poll'
+                ? '每 10 秒自动刷新'
+                : '实时连接正常'
+              : '连接断开，正在重连'
+          "
         >
-          <span class="dot" />{{ live ? '实时' : '重连中' }}
+          <span class="dot" />{{
+            live ? (realtimeMode === 'poll' ? '自动刷新' : '实时') : '重连中'
+          }}
         </span>
         <el-dropdown trigger="click">
           <span class="avatar">我</span>
