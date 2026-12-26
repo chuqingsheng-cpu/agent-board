@@ -12,7 +12,7 @@ board show T-0042
 board claim T-0042
 board progress T-0042 "接口写完，正在补测试" --pct 60
 board done T-0042 --summary "加了按状态筛选" --pr https://github.com/... --tests "12 个通过" --followup "补文档"
-board block T-0042 --reason "没有生产库权限" --need "请在云托管加环境变量 X"
+board block T-0042 --reason "没有生产库权限" --need "请在云函数 ab-server 加环境变量 X"
 board release T-0042 --reason "需要先做 T-0040"
 board propose "加导出按钮" --description "..." --parent T-0042
 board comment T-0042 "顺手修了一个拼写"
