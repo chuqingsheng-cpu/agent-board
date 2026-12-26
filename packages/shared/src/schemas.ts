@@ -35,6 +35,8 @@ export const ProposeBody = z
     priority: z.enum(['P0', 'P1', 'P2']).optional(),
     labels: z.array(z.string().max(30)).max(10).optional(),
     parentId: z.string().uuid().optional(),
+    /** 来源任务的 id 或编号 T-0042（MCP 和命令行用这个） */
+    parent: z.string().max(60).optional(),
   })
   .refine((b) => b.project || b.repoUrl, { message: '要给 project 或 repoUrl' });
 

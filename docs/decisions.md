@@ -24,3 +24,9 @@
 - 2026-12-26 · 网页的总览数据放在一个全站共用的 store：侧栏项目列表和首页读同一份，收到实时推送 300ms 内合并刷新一次，避免一串事件触发多次请求。
 - 2026-12-26 · 推送事件带上任务编号、标题和 agent 名字：网页弹“Codex 云端 领取了 T-0053 加筛选”不用再查一次。
 - 2026-12-26 · 网页测试用 jsdom + @vue/test-utils，接口用 mock 的 fetch；Element Plus 单独打一个包方便缓存。
+- 2026-12-26 · agent 的业务逻辑抽到 `AgentService`：HTTP 接口（`/api/agent`）和远程 MCP（`/mcp`）都调它，权限和规则只有一份。远程 MCP 直接调服务，不在服务端里再发一次 HTTP。
+- 2026-12-26 · 远程 MCP 用 Streamable HTTP 无会话模式（每个请求新建一个 MCP 服务，返回 JSON，不开 SSE 推送）：云托管多实例、重启都不丢状态；我们的工具都是一问一答，用不着服务端推送。`GET`、`DELETE /mcp` 返回 405。
+- 2026-12-26 · MCP 工具定义放在 `packages/mcp`（npm 包名 `agent-board-mcp`），服务端和 stdio 版共用；它不依赖 `@ab/shared`，可以单独发布。命令行 board（S10）复用里面的 `BoardClient`。
+- 2026-12-26 · 工具返回给 agent 看的中文文本（一行一个任务、带下一步提示），不返回原始 JSON：省 token，agent 也不容易漏看“要报进度”这类规矩。使用规矩在 MCP 握手时作为 `instructions` 发给客户端。
+- 2026-12-26 · 任务参数接受 id 和编号（`T-0042`、`t-42`、`42`）：agent 在对话里看到的是编号。提议任务的来源任务也可以写编号（`parent`）。
+- 2026-12-26 · stdio 版认项目的顺序：工具参数 > 当前目录 git remote > `BOARD_PROJECT`（仓库对不上时才用）。

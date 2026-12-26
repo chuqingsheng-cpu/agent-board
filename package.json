@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --filter @ab/shared build && pnpm --parallel --filter @ab/server --filter @ab/web dev",
+    "dev": "pnpm --filter @ab/shared --filter agent-board-mcp build && pnpm --parallel --filter @ab/server --filter @ab/web dev",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
