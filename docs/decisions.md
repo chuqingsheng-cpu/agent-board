@@ -43,3 +43,4 @@
 - 2026-12-26 · 部署走 GitHub Actions（`deploy` 流程，只能手动触发、只部署 main），你选的：腾讯云 / CloudBase 的密钥只存在仓库 Secrets 里，我看不到也不保管。只要填 `CLOUDBASE_API_KEY` 和 `ADMIN_PASSWORD` 两个；会话密钥和定时任务密钥从 API Key 用 HMAC 派生，每次部署一样。
 - 2026-12-26 · 网页改由 `ab-server` 顺带提供，不用静态托管：网关只要一条 `/` 路由，也不用给单页应用配 404 回退。带哈希的资源长缓存，`index.html` 不缓存。
 - 2026-12-26 · 数据库函数 `ab_rpc_query` 由部署流程用 `tcb db execute --role postgres` 自动装（重复执行没影响），不用手动去 SQL 编辑器。
+- 2026-12-26 · 再次确认：只用云函数（`ab-server` HTTP 云函数、`ab-cron` 定时函数），不用云托管（你说的）。网关路由指向 `function:ab-server`，部署流程里没有任何云托管步骤。

@@ -17,7 +17,7 @@ export interface BoardEvent {
   at: string;
 }
 
-/** 进程内事件总线。一期云托管只跑 1 个实例，够用；多实例时换成 PostgreSQL LISTEN/NOTIFY。 */
+/** 进程内事件总线，只在本机和常驻进程里用于推送。线上云函数不靠它：网页定时拉 /api/admin/events（从事件表读）。 */
 @Injectable()
 export class EventBus {
   readonly events$ = new Subject<BoardEvent>();
