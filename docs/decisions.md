@@ -32,3 +32,11 @@
 - 2026-12-26 · stdio 版认项目的顺序：工具参数 > 当前目录 git remote > `BOARD_PROJECT`（仓库对不上时才用）。
 - 2026-12-26 · 命令行是单独的 npm 包 `agent-board-cli`（命令名 `board`），依赖 `agent-board-mcp` 里的 `BoardClient`、认项目逻辑和文本格式：命令行和 MCP 工具输出一样的文字，认项目的规则也一样。参数解析用 Node 自带的 `util.parseArgs`，不加依赖。
 - 2026-12-26 · 测 stdio 版和命令行时直接启动构建好的 `dist`，在临时 git 仓库里跑：CI 先 build 再 test，所以一定会跑；本地没 build 时这两个测试自动跳过。
+- 2026-12-26 · 上线改用 CloudBase **HTTP 云函数**，放在公告板**自己新建的环境**里，不和序拍匠合用（你定的）。原计划的云托管常驻实例去掉：按调用计费，空闲缩到 0。
+- 2026-12-26 · 数据库用 CloudBase 共享版 PostgreSQL，没有 TCP 直连，服务端经 HTTPS 调数据库函数 `ab_rpc_query`（`DB_DRIVER=cloudbase-rpc`，写法照搬序拍匠已在线上跑通的驱动）。参数在本地转成 SQL 字面量；一次调用在数据库里是一个事务，多次调用之间不是。
+- 2026-12-26 · 因为没有交互式事务：任务的状态变化和编辑都改成“带版本号的条件更新”，没改到就报 conflict（领取、报进度本来就是条件更新）；直接发布时 `approved_at` 并进 INSERT。迁移整个文件一次发过去，所以迁移仍是原子的（`db.batch()`）。改任务和写事件仍是两条语句，中间出错可能少一条事件，可以接受。
+- 2026-12-26 · 云函数没有常驻进程：网页的实时推送改成每 10 秒拉一次 `/api/admin/events`（从事件表读，多实例也不漏）；服务端 `REALTIME=poll` 时推送接口回 204，网页据此自动切换，顶栏显示“自动刷新”。本机和以后上常驻实例仍用推送。
+- 2026-12-26 · 租约收回改由定时函数 `ab-cron` 每 5 分钟调 `POST /api/internal/cron`（请求头带 `CRON_SECRET`）；`SERVERLESS=true` 时不启动进程内定时器。所以租约最多晚 5 分钟收回。
+- 2026-12-26 · 登录失败计数从内存改到数据库（`ab_login_attempts`）：云函数多实例、会缩到 0，放内存锁不住。
+- 2026-12-26 · 服务端测试在三种数据库上跑：PGlite、真 PostgreSQL、模拟的 CloudBase 网关（PGlite 里装上 `ab_rpc_query`，fetch 直接调它）。
+- 2026-12-26 · 发布 `agent-board-mcp`、`agent-board-cli` 到 npm 会让这两个包的代码公开，所以写成可选：不发布时 Codex 直接用本机 build 出来的 `stdio.js`。

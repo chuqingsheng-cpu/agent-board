@@ -202,3 +202,29 @@ describe('干活', () => {
     await as(tokA).get('/api/agent/tasks/not-a-uuid').expect(404);
   });
 });
+
+describe('定时任务入口（云函数的定时触发器调用）', () => {
+  it('没设 CRON_SECRET 时不存在；密钥不对 401；对了就收回过期租约', async () => {
+    const t = await publish(p1, '会过期的');
+    await as(tokA).post(`/api/agent/tasks/${t.id}/claim`).expect(200);
+    await db.query(
+      `UPDATE ab_tasks SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`,
+      [t.id],
+    );
+    const cron = (secret?: string) => {
+      const r = request(app.getHttpServer()).post('/api/internal/cron');
+      return secret ? r.set('x-cron-secret', secret) : r;
+    };
+    await cron('x').expect(404);
+    process.env.CRON_SECRET = 'cron-secret-123';
+    try {
+      await cron().expect(401);
+      await cron('wrong-secret-12').expect(401);
+      const r = await cron('cron-secret-123').expect(200);
+      expect(r.body).toEqual({ expired: 1 });
+      expect((await store.get(t.id))!.status).toBe('ready');
+    } finally {
+      delete process.env.CRON_SECRET;
+    }
+  });
+});

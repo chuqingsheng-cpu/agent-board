@@ -1,0 +1,24 @@
+{
+  "envId": "{{env.CLOUDBASE_ENV_ID}}",
+  "functionRoot": "cloudfunctions",
+  "functions": [
+    {
+      "name": "ab-server",
+      "type": "HTTP",
+      "runtime": "Nodejs24.11",
+      "timeout": 60,
+      "memorySize": 512,
+      "installDependency": false
+    },
+    {
+      "name": "ab-cron",
+      "type": "Event",
+      "handler": "index.main",
+      "runtime": "Nodejs24.11",
+      "timeout": 30,
+      "memorySize": 128,
+      "installDependency": false,
+      "triggers": [{ "name": "every5min", "type": "timer", "config": "0 */5 * * * * *" }]
+    }
+  ]
+}

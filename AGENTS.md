@@ -18,4 +18,6 @@
 ## 已知的坑
 
 - NestJS 依赖注入靠装饰器元数据：测试用 `unplugin-swc`，本地启动用 `node -r @swc-node/register`，不要用 `tsx`。
+- 服务端测试默认用内存 PGlite；`TEST_DATABASE_URL=...` 用真 PostgreSQL；`TEST_DB_DRIVER=cloudbase-rpc` 用模拟的 CloudBase 网关（线上的驱动）。CI 三种都跑（PGlite 只在本机）。
+- 线上的 CloudBase 驱动不支持交互式事务：改任务状态的 UPDATE 必须带版本号或状态条件，不能靠 `tx()` 防并发；要原子执行一组语句用 `db.batch()`。
 - `@ab/shared` 是 ESM，服务端是 CommonJS，靠 Node 22 的 `require(esm)` 加载。服务端测试通过 vitest alias 直接读 shared 源码；`pnpm dev` 会先构建 shared。

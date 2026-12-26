@@ -3,7 +3,8 @@ import { LEASE_MINUTES } from '@ab/shared';
 
 @Controller()
 export class HealthController {
-  @Get('healthz')
+  /** /api/health 走网关的 /api 路由，上线后用它确认云函数通了。 */
+  @Get(['healthz', 'api/health'])
   health() {
     return { ok: true, leaseMinutes: LEASE_MINUTES };
   }

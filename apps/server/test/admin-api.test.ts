@@ -246,3 +246,37 @@ describe('实时推送', () => {
     expect(taskEvents[1]).toMatchObject({ taskId: t.id, projectId: p1.id, actorType: 'agent' });
   });
 });
+
+describe('定时拉取（云函数上代替推送）', () => {
+  it('第一次只给游标；之后返回游标后面的任务事件，带编号、标题和 agent 名字', async () => {
+    const { p1, token } = await setup();
+    const first = (await admin.get('/api/admin/events').expect(200)).body;
+    expect(first.events).toEqual([]);
+    const t = (
+      await admin.post('/api/admin/tasks', { projectId: p1.id, title: '加筛选', mode: 'publish' })
+    ).body.task;
+    await agentCall(token).post(`/api/agent/tasks/${t.id}/claim`).expect(200);
+    const r = (await admin.get(`/api/admin/events?after=${first.cursor}`).expect(200)).body;
+    expect(r.events.map((e: BoardEvent) => e.type)).toEqual(['created', 'claim']);
+    expect(r.events[1]).toMatchObject({
+      kind: 'task',
+      taskId: t.id,
+      taskCode: t.code,
+      taskTitle: '加筛选',
+      projectId: p1.id,
+      actorType: 'agent',
+      agentName: 'Claude Code',
+    });
+    const again = (await admin.get(`/api/admin/events?after=${r.cursor}`).expect(200)).body;
+    expect(again).toEqual({ cursor: r.cursor, events: [] });
+  });
+
+  it('REALTIME=poll 时推送接口回 204，网页据此改成定时拉取', async () => {
+    process.env.REALTIME = 'poll';
+    try {
+      await admin.get('/api/admin/stream').expect(204);
+    } finally {
+      delete process.env.REALTIME;
+    }
+  });
+});

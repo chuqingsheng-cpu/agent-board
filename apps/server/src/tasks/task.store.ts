@@ -34,6 +34,9 @@ export interface ActOptions {
 
 export type CreateMode = 'draft' | 'submit' | 'publish';
 
+/** 条件更新没改到：读完到写之间被别人改了。 */
+const raced = () => new TransitionError('任务刚被别人改过，请刷新后再试', 'conflict');
+
 export interface TaskEdit {
   title?: string;
   descriptionMd?: string;
@@ -53,8 +56,9 @@ const EDIT_COLUMNS: Record<keyof TaskEdit, [string, string]> = {
 };
 
 /**
- * 任务的唯一写入口。所有状态变化都在一个事务里：查表校验 → 改任务（版本号 +1）→ 写事件。
- * 事务提交后把变化推给网页（EventBus）。
+ * 任务的唯一写入口。每个状态变化：查表校验 → 带版本号的条件更新（版本号 +1）→ 写事件，完成后把变化推给网页。
+ * 并发安全不靠事务：线上 CloudBase 驱动做不到交互式事务，所以改任务的那一条 UPDATE 都带上
+ * “状态 / 领取者 / 版本号没变”的条件，没改到就说明被别人抢先了，报 conflict。
  */
 @Injectable()
 export class TaskStore {
@@ -111,10 +115,8 @@ export class TaskStore {
     return this.run(async (q) => {
       await this.assertProjectExists(q, input.projectId);
       const t = await this.insertTask(q, input, status, 'human', null);
-      if (status === 'ready')
-        await q.query('UPDATE ab_tasks SET approved_at = now() WHERE id = $1', [t.id]);
       await this.event(q, t.id, { type: 'human' }, 'created', null, status, msg);
-      return (await this.getIn(q, t.id))!;
+      return t;
     });
   }
 
@@ -221,9 +223,7 @@ export class TaskStore {
   act(taskId: string, actor: Actor, action: TaskAction, opts: ActOptions = {}): Promise<TaskRow> {
     if (action === 'claim') return this.claim(taskId, actor.agentId!);
     return this.run(async (q) => {
-      const [cur] = await q.query<TaskRow>('SELECT * FROM ab_tasks WHERE id = $1 FOR UPDATE', [
-        taskId,
-      ]);
+      const cur = await this.getIn(q, taskId);
       if (!cur) throw new TransitionError('任务不存在', 'not_found');
       if (opts.expectedVersion !== undefined && opts.expectedVersion !== cur.version) {
         throw new TransitionError('任务已被别人改过，请刷新后再试', 'conflict');
@@ -241,9 +241,10 @@ export class TaskStore {
       const [t] = await q.query<TaskRow>(
         `UPDATE ab_tasks SET status = $2${assigns ? ', ' + assigns : ''},
                 version = version + 1, updated_at = now()
-          WHERE id = $1 RETURNING *`,
+          WHERE id = $1 AND version = ${Number(cur.version)} RETURNING *`,
         [taskId, to, ...cols.map((c) => set[c])],
       );
+      if (!t) throw raced();
       if (actor.type === 'agent') await this.touchAgent(q, actor.agentId!);
       await this.event(
         q,
@@ -266,9 +267,7 @@ export class TaskStore {
   /** 你编辑任务内容（不改状态）。已完成、已取消的不能改，要改先重开。 */
   edit(taskId: string, patch: TaskEdit, expectedVersion?: number): Promise<TaskRow> {
     return this.run(async (q) => {
-      const [cur] = await q.query<TaskRow>('SELECT * FROM ab_tasks WHERE id = $1 FOR UPDATE', [
-        taskId,
-      ]);
+      const cur = await this.getIn(q, taskId);
       if (!cur) throw new TransitionError('任务不存在', 'not_found');
       if (expectedVersion !== undefined && expectedVersion !== cur.version) {
         throw new TransitionError('任务已被别人改过，请刷新后再试', 'conflict');
@@ -287,9 +286,10 @@ export class TaskStore {
       const values = keys.map((k) => (k === 'title' ? patch.title!.trim() : patch[k]));
       const [t] = await q.query<TaskRow>(
         `UPDATE ab_tasks SET ${assigns}, version = version + 1, updated_at = now()
-          WHERE id = $1 RETURNING *`,
+          WHERE id = $1 AND version = ${Number(cur.version)} RETURNING *`,
         [taskId, ...values],
       );
+      if (!t) throw raced();
       const what = keys.map((k) => EDIT_COLUMNS[k][1]).join('、');
       await this.event(q, taskId, { type: 'human' }, 'edited', null, null, `编辑了${what}`, {
         fields: keys,
@@ -403,8 +403,9 @@ export class TaskStore {
     if (!i.title?.trim()) throw new TransitionError('标题不能为空', 'invalid');
     const [t] = await q.query<TaskRow>(
       `INSERT INTO ab_tasks (project_id, parent_id, title, description_md, acceptance_md, status,
-                             priority, labels, assignee_agent_id, created_by_type, created_by_agent_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+                             priority, labels, assignee_agent_id, created_by_type, created_by_agent_id,
+                             approved_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, CASE WHEN $6 = 'ready' THEN now() END) RETURNING *`,
       [
         i.projectId,
         i.parentId ?? null,
