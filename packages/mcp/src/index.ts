@@ -1,6 +1,8 @@
 export * from './api.js';
 export { BoardClient } from './client.js';
 export { detectRepoUrl } from './git.js';
+export * from './format.js';
+export { withScope, type Scope, type ScopeDefaults } from './scope.js';
 export { INSTRUCTIONS, registerTools, type ToolOptions } from './tools.js';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';

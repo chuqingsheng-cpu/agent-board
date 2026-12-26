@@ -1,0 +1,31 @@
+{
+  "name": "agent-board-cli",
+  "version": "0.1.0",
+  "description": "AI agents 任务公告板的命令行 board：领任务、报进度、交完成报告",
+  "license": "UNLICENSED",
+  "type": "module",
+  "bin": {
+    "board": "dist/bin.js"
+  },
+  "main": "dist/cli.js",
+  "types": "dist/cli.d.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "agent-board-mcp": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "~5.9.2",
+    "vitest": "~2.1.9"
+  }
+}

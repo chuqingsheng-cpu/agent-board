@@ -25,7 +25,8 @@ env = { BOARD_URL = "${base}", BOARD_TOKEN = "${token}" }`;
   }
 }`;
     case '命令行':
-      return `export BOARD_URL=${base}
+      return `npm i -g agent-board-cli   # 装一次，命令叫 board
+export BOARD_URL=${base}
 export BOARD_TOKEN=${token}
 board list            # 在仓库目录里运行，自动认出项目
 board claim T-0042
