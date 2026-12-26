@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db';
 
-export const MIGRATIONS_DIR = join(__dirname, '..', '..', 'migrations');
+/** 线上打成单个文件后，由 MIGRATIONS_DIR 指定（scf_bootstrap 里设）。 */
+export const MIGRATIONS_DIR =
+  process.env.MIGRATIONS_DIR ?? join(__dirname, '..', '..', 'migrations');
 
 /** 按文件名顺序执行还没跑过的 *.up.sql，记在 ab_migrations。每个文件一个事务（CloudBase 驱动也是，整个文件一次发过去）。 */
 export async function migrate(db: Db, dir = MIGRATIONS_DIR): Promise<string[]> {

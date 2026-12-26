@@ -30,7 +30,7 @@ if (!passwordHash) {
   const pw = need('ADMIN_PASSWORD');
   if (pw.length < 8) throw new Error('ADMIN_PASSWORD 至少 8 位');
   const require = createRequire(import.meta.url);
-  const { hashPassword } = require(join(root, 'cloudfunctions/ab-server/dist/auth/password.js'));
+  const { hashPassword } = require(join(root, 'apps/server/dist/auth/password.js'));
   passwordHash = mask(await hashPassword(pw));
 }
 
