@@ -40,3 +40,6 @@
 - 2026-12-26 · 登录失败计数从内存改到数据库（`ab_login_attempts`）：云函数多实例、会缩到 0，放内存锁不住。
 - 2026-12-26 · 服务端测试在三种数据库上跑：PGlite、真 PostgreSQL、模拟的 CloudBase 网关（PGlite 里装上 `ab_rpc_query`，fetch 直接调它）。
 - 2026-12-26 · 发布 `agent-board-mcp`、`agent-board-cli` 到 npm 会让这两个包的代码公开，所以写成可选：不发布时 Codex 直接用本机 build 出来的 `stdio.js`。
+- 2026-12-26 · 部署走 GitHub Actions（`deploy` 流程，只能手动触发、只部署 main），你选的：腾讯云 / CloudBase 的密钥只存在仓库 Secrets 里，我看不到也不保管。只要填 `CLOUDBASE_API_KEY` 和 `ADMIN_PASSWORD` 两个；会话密钥和定时任务密钥从 API Key 用 HMAC 派生，每次部署一样。
+- 2026-12-26 · 网页改由 `ab-server` 顺带提供，不用静态托管：网关只要一条 `/` 路由，也不用给单页应用配 404 回退。带哈希的资源长缓存，`index.html` 不缓存。
+- 2026-12-26 · 数据库函数 `ab_rpc_query` 由部署流程用 `tcb db execute --role postgres` 自动装（重复执行没影响），不用手动去 SQL 编辑器。

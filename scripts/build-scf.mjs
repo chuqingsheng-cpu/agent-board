@@ -18,16 +18,18 @@ function run(cmd, args, cwd = root) {
   execFileSync(cmd, args, { cwd, stdio: 'inherit', shell: isWin });
 }
 
-// 1. 编译：共享包、MCP 工具包、服务端
+// 1. 编译：共享包、MCP 工具包、服务端、网页（网页由服务端顺带提供，见 apps/server/src/web.static.ts）
 run(pnpm, ['--filter', '@ab/shared', '--filter', 'agent-board-mcp', 'build']);
 rmSync(join(root, 'apps/server/dist'), { recursive: true, force: true });
-run(pnpm, ['--filter', '@ab/server', 'build']);
+run(pnpm, ['--filter', '@ab/server', '--filter', '@ab/web', 'build']);
 
 // 2. 组装函数目录（保留已装好的 node_modules，--skip-install 时复用）
 mkdirSync(out, { recursive: true });
-for (const d of ['dist', 'migrations']) rmSync(join(out, d), { recursive: true, force: true });
+for (const d of ['dist', 'migrations', 'web'])
+  rmSync(join(out, d), { recursive: true, force: true });
 cpSync(join(root, 'apps/server/dist'), join(out, 'dist'), { recursive: true });
 cpSync(join(root, 'apps/server/migrations'), join(out, 'migrations'), { recursive: true });
+cpSync(join(root, 'apps/web/dist'), join(out, 'web'), { recursive: true });
 
 // 生产依赖：去掉工作区包（下面直接拷进去）和 PGlite（线上用 CloudBase 数据库，不装）
 const serverPkg = JSON.parse(readFileSync(join(root, 'apps/server/package.json'), 'utf8'));
@@ -73,6 +75,7 @@ writeFileSync(
     'export PORT=9000',
     'export SERVERLESS=true',
     'export REALTIME=poll',
+    'export WEB_DIR="${SCRIPT_DIR}/web"',
     'export DB_DRIVER="${DB_DRIVER:-cloudbase-rpc}"',
     'export CLOUDBASE_ENV_ID="${CLOUDBASE_ENV_ID:-${TCB_ENV:-}}"',
     'NODE_BIN="$(command -v node || echo /var/lang/node24/bin/node)"',

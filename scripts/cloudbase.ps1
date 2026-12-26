@@ -1,9 +1,10 @@
 param(
-  [ValidateSet('list', 'migrate', 'deploy-server', 'deploy-cron', 'deploy-web', 'deploy-all')]
+  [ValidateSet('list', 'migrate', 'deploy-server', 'deploy-cron', 'deploy-all')]
   [string]$Action = 'list'
 )
 
-# 公告板部署到它自己的 CloudBase 环境（不和序拍匠合用）。步骤说明见 docs/deploy.md。
+# 在自己电脑上部署公告板到它自己的 CloudBase 环境（不和序拍匠合用）。推荐改用 GitHub 部署，见 docs/deploy.md。
+# 网页打进 ab-server 的包里（deploy-server 一起部署）。
 # 凭据放 .env.cloudbase.local（照 .env.cloudbase.example 填，不要提交）。
 
 $ErrorActionPreference = 'Stop'
@@ -46,16 +47,9 @@ switch ($Action) {
   'deploy-cron' {
     Invoke-Step { & $tcb fn deploy ab-cron -e $envId --force }
   }
-  'deploy-web' {
-    Invoke-Step { pnpm --filter @ab/shared build }
-    Invoke-Step { pnpm --filter @ab/web build }
-    Invoke-Step { & $tcb hosting deploy (Join-Path $root 'apps/web/dist') -e $envId }
-  }
   'deploy-all' {
     & $PSCommandPath -Action deploy-server
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & $PSCommandPath -Action deploy-cron
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & $PSCommandPath -Action deploy-web
   }
 }

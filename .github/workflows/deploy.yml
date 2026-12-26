@@ -1,0 +1,102 @@
+name: deploy
+
+# 一键上线到公告板自己的 CloudBase 环境（不和序拍匠合用）。只能手动触发、只部署 main。
+# 要先在仓库 Settings → Secrets and variables → Actions 里填好：
+#   Secrets：CLOUDBASE_API_KEY（环境的服务端 API Key）、ADMIN_PASSWORD（网页管理员密码，至少 8 位）
+#   可选 Secrets：TENCENTCLOUD_SECRETID / TENCENTCLOUD_SECRETKEY（API Key 登录不了 tcb 时改用腾讯云密钥）
+#   可选 Variables：CLOUDBASE_ENV_ID（默认下面写的这个）、BOARD_URL（绑了自定义域名后填）、ADMIN_USERNAME、BOARD_TZ
+# 步骤说明见 docs/deploy.md。
+on:
+  workflow_dispatch:
+
+concurrency: deploy
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      CLOUDBASE_ENV_ID: ${{ vars.CLOUDBASE_ENV_ID || 'agent-board-d2gfiszph0133ea57' }}
+      CLOUDBASE_API_KEY: ${{ secrets.CLOUDBASE_API_KEY }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      ADMIN_USERNAME: ${{ vars.ADMIN_USERNAME }}
+      BOARD_TZ: ${{ vars.BOARD_TZ }}
+    steps:
+      - name: 检查 Secrets
+        run: |
+          missing=""
+          [ -n "$CLOUDBASE_API_KEY" ] || missing="$missing CLOUDBASE_API_KEY"
+          [ -n "$ADMIN_PASSWORD" ] || missing="$missing ADMIN_PASSWORD"
+          if [ -n "$missing" ]; then echo "::error::仓库 Secrets 里缺少：$missing"; exit 1; fi
+
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npm i -g @cloudbase/cli@3
+
+      - name: 登录 CloudBase
+        env:
+          SECRET_ID: ${{ secrets.TENCENTCLOUD_SECRETID }}
+          SECRET_KEY: ${{ secrets.TENCENTCLOUD_SECRETKEY }}
+        run: |
+          if [ -n "$SECRET_ID" ] && [ -n "$SECRET_KEY" ]; then
+            tcb login --apiKeyId "$SECRET_ID" --apiKey "$SECRET_KEY"
+          else
+            tcb login -e "$CLOUDBASE_ENV_ID" --cloudbase-api-key "$CLOUDBASE_API_KEY"
+          fi
+
+      - name: 数据库函数（ab_rpc_query，重复执行没影响）
+        run: tcb db execute -e "$CLOUDBASE_ENV_ID" --role postgres --sql "$(cat apps/server/scripts/cloudbase-rpc.sql)"
+
+      - name: 迁移（建表，只跑没跑过的）
+        run: pnpm --filter @ab/server migrate
+        env:
+          DB_DRIVER: cloudbase-rpc
+
+      - name: 打包云函数（服务端 + 网页）
+        run: node scripts/build-scf.mjs
+
+      - name: 部署 ab-server
+        run: |
+          node scripts/ci-cloudbaserc.mjs
+          tcb fn deploy ab-server -e "$CLOUDBASE_ENV_ID" --httpFn --force
+
+      - name: 网关路由：/ 全部交给 ab-server
+        env:
+          FIXED_URL: ${{ vars.BOARD_URL }}
+        run: |
+          tcb gateway route add -e "$CLOUDBASE_ENV_ID" --path / --target function:ab-server --path-transmission \
+            || tcb gateway route update -e "$CLOUDBASE_ENV_ID" --path / --target function:ab-server --path-transmission
+          tcb gateway route list -e "$CLOUDBASE_ENV_ID" --json | tee routes.json
+          url="$FIXED_URL"
+          [ -n "$url" ] || url=$(node scripts/ci-find-url.mjs < routes.json)
+          echo "公告板地址：$url"
+          echo "BOARD_URL=$url" >> "$GITHUB_ENV"
+
+      - name: 部署 ab-cron（每 5 分钟收回过期租约）
+        run: |
+          if [ -z "$BOARD_URL" ]; then echo "::warning::没找到公告板地址，ab-cron 没部署；在仓库 Variables 里填 BOARD_URL 后重跑"; exit 0; fi
+          node scripts/ci-cloudbaserc.mjs
+          tcb fn deploy ab-cron -e "$CLOUDBASE_ENV_ID" --force
+
+      - name: 冒烟测试
+        run: |
+          if [ -z "$BOARD_URL" ]; then echo "::warning::没找到公告板地址，跳过冒烟测试"; exit 0; fi
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "$BOARD_URL/api/health"; then break; fi
+            [ "$i" = 6 ] && exit 1
+            sleep 10
+          done
+          echo
+          curl -fsS -o /dev/null -w "网页 %{http_code}\n" -H 'Accept: text/html' "$BOARD_URL/"
+          curl -fsS -X POST -H "x-cron-secret: $CRON_SECRET" "$BOARD_URL/api/internal/cron"
+          echo
+          echo "### 上线完成：$BOARD_URL" >> "$GITHUB_STEP_SUMMARY"
