@@ -4,7 +4,8 @@
 
 - `docs/design/plan.md`：方案 v2（已确认）。状态、规则、数据模型以这里为准。
 - `docs/design/impl-plan.md`：一期 12 步实现计划，每步的验收项。
-- `docs/design/prototype.html`：网页原型，浏览器打开。
+- `docs/design/ui-design.html`：UI 设计稿（已确认），网页按它做。
+- `docs/design/prototype.html`：早期交互原型，看流程用；样子以设计稿为准。
 
 ## 规矩
 
