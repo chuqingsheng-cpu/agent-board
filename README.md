@@ -5,3 +5,20 @@
 不做编排：不派活、不调度、不启动 agent。
 
 设计文档见 `docs/design/`。
+
+## 本机开发
+
+```bash
+corepack enable
+pnpm install
+pnpm dev          # http://localhost:3000/healthz
+pnpm test
+```
+
+## 目录
+
+```
+apps/server       NestJS 服务端
+packages/shared   状态、规则、类型（前后端共用）
+docs/design       方案、实现计划、调研、原型
+```
