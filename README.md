@@ -11,7 +11,7 @@
 ```bash
 corepack enable
 pnpm install
-pnpm dev          # http://localhost:3000/healthz
+pnpm dev          # 网页 http://localhost:5173（账号 admin / admin），接口 http://localhost:3000
 pnpm test
 ```
 
@@ -19,6 +19,7 @@ pnpm test
 
 ```
 apps/server       NestJS 服务端
+apps/web          网页（Vue 3 + Element Plus），按 docs/design/ui-design.html 做
 packages/shared   状态、规则、类型（前后端共用）
 docs/design       方案、实现计划、调研、原型
 ```

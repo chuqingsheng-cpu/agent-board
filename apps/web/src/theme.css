@@ -1,0 +1,85 @@
+/* 设计稿第 0 节的规范。Element Plus 的主色在这里覆盖。 */
+:root {
+  --el-color-primary: #3b5bdb;
+  --el-color-primary-light-3: #7690e6;
+  --el-color-primary-light-5: #9daded;
+  --el-color-primary-light-7: #c4cff5;
+  --el-color-primary-light-8: #d8dff8;
+  --el-color-primary-light-9: #edf1ff;
+  --el-color-primary-dark-2: #2f4ac0;
+  --el-border-radius-base: 7px;
+
+  --ab-brand: #3b5bdb;
+  --ab-brand-weak: #edf1ff;
+  --ab-ink: #1f2633;
+  --ab-sub: #566074;
+  --ab-muted: #8a93a6;
+  --ab-line: #e3e7ee;
+  --ab-line2: #eef1f5;
+  --ab-bg: #f4f6f9;
+
+  --ab-s-draft: #8a93a6;
+  --ab-s-review: #e8590c;
+  --ab-s-ready: #1c7ed6;
+  --ab-s-in_progress: #7048e8;
+  --ab-s-blocked: #e03131;
+  --ab-s-done: #2f9e44;
+  --ab-s-cancelled: #adb5bd;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+body {
+  font:
+    14px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Segoe UI',
+    sans-serif;
+  color: var(--ab-ink);
+  background: var(--ab-bg);
+}
+a {
+  color: var(--ab-brand);
+  text-decoration: none;
+}
+.muted {
+  color: var(--ab-muted);
+}
+.sub {
+  color: var(--ab-sub);
+}
+.small {
+  font-size: 12px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.ab-card {
+  background: #fff;
+  border: 1px solid var(--ab-line);
+  border-radius: 8px;
+}
+.ab-bar {
+  height: 5px;
+  background: var(--ab-line2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.ab-bar > b {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}

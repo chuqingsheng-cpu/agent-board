@@ -17,6 +17,7 @@ import {
   type NewTask,
   type TaskEventRow,
   type TaskRow,
+  taskCode,
 } from './task.types';
 
 export interface ActOptions {
@@ -420,10 +421,18 @@ export class TaskStore {
     message: string,
     payload?: unknown,
   ) {
-    const [row] = await q.query<{ project_id: string }>(
-      `INSERT INTO ab_task_events (task_id, actor_type, actor_id, type, from_status, to_status, message, payload)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-       RETURNING (SELECT project_id FROM ab_tasks WHERE id = $1) AS project_id`,
+    const [row] = await q.query<{
+      project_id: string;
+      seq: number;
+      title: string;
+      agent_name: string | null;
+    }>(
+      `WITH ins AS (
+         INSERT INTO ab_task_events (task_id, actor_type, actor_id, type, from_status, to_status, message, payload)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING task_id, actor_id)
+       SELECT t.project_id, t.seq, t.title, a.name AS agent_name
+         FROM ins JOIN ab_tasks t ON t.id = ins.task_id
+         LEFT JOIN ab_agents a ON a.id::text = ins.actor_id`,
       [
         taskId,
         actor.type,
@@ -439,8 +448,11 @@ export class TaskStore {
       kind: 'task',
       type,
       taskId,
+      taskCode: row ? taskCode(row.seq) : undefined,
+      taskTitle: row?.title,
       projectId: row?.project_id,
       agentId: actor.agentId,
+      agentName: row?.agent_name ?? undefined,
       actorType: actor.type,
       message,
     });

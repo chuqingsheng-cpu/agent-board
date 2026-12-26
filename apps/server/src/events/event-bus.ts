@@ -6,8 +6,12 @@ export interface BoardEvent {
   kind: 'task' | 'project' | 'agent';
   type: string;
   taskId?: string;
+  /** 人看的编号，例如 T-0042 */
+  taskCode?: string;
+  taskTitle?: string;
   projectId?: string;
   agentId?: string;
+  agentName?: string;
   actorType?: 'human' | 'agent' | 'system';
   message?: string;
   at: string;
