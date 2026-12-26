@@ -10,5 +10,12 @@ export default defineConfig({
       '@ab/shared': fileURLToPath(new URL('../../packages/shared/src/index.ts', import.meta.url)),
     },
   },
-  test: { include: ['test/**/*.test.ts', 'src/**/*.test.ts'] },
+  test: {
+    include: ['test/**/*.test.ts', 'src/**/*.test.ts'],
+    // 测试不碰本机数据目录，也不跑定时收回租约
+    env: { PGLITE_DIR: 'memory', LEASE_SWEEP: 'off' },
+    testTimeout: 20_000,
+    // 用真 PostgreSQL 时多个测试文件共用一个库，只能串行
+    fileParallelism: !process.env.TEST_DATABASE_URL,
+  },
 });
