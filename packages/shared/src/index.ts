@@ -22,3 +22,5 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
 
 /** 领取后的租约时长（分钟），每次报进度续约。 */
 export const LEASE_MINUTES = 30;
+
+export * from './transitions.js';

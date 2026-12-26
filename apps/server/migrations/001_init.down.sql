@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS ab_task_events;
+DROP TABLE IF EXISTS ab_tasks;
+DROP TABLE IF EXISTS ab_agents;
+DROP TABLE IF EXISTS ab_projects;
