@@ -3,15 +3,17 @@ import { migrate, rollbackLast } from '../src/db/migrate';
 import { testDb } from './helpers';
 
 describe('迁移', () => {
-  it('up → down → up 都能跑，重复执行不报错', async () => {
+  it('up → 全部 down → up 都能跑，重复执行不报错', async () => {
     const db = await testDb();
     expect(await migrate(db)).toEqual([]); // 已经跑过
-    expect(await rollbackLast(db)).toBe('001_init');
+    const all: string[] = [];
+    for (let n = await rollbackLast(db); n; n = await rollbackLast(db)) all.push(n);
+    expect(all).toEqual(['002_agent_token_tail', '001_init']);
     const [t] = await db.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_name = 'ab_tasks'",
     );
     expect(t.n).toBe(0);
-    expect(await migrate(db)).toEqual(['001_init']);
+    expect(await migrate(db)).toEqual(['001_init', '002_agent_token_tail']);
     await db.close();
   });
 });
