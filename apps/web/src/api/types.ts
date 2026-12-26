@@ -70,3 +70,69 @@ export interface BoardEvent {
 }
 
 export type { TaskStatus };
+
+export interface TaskDto {
+  id: string;
+  code: string;
+  projectId: string;
+  parentId: string | null;
+  title: string;
+  description: string;
+  acceptance: string;
+  status: TaskStatus;
+  priority: 'P0' | 'P1' | 'P2';
+  labels: string[];
+  assigneeAgentId: string | null;
+  claimedByAgentId: string | null;
+  claimedAt: string | null;
+  leaseExpiresAt: string | null;
+  progressPct: number | null;
+  lastProgress: string | null;
+  report: {
+    summary: string;
+    details?: string;
+    links?: string[];
+    tests?: string;
+    followups?: string[];
+  } | null;
+  block: { reason: string; need: string } | null;
+  createdBy: { type: 'human' | 'agent'; agentId: string | null };
+  approvedAt: string | null;
+  doneAt: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EventDto {
+  id: string;
+  at: string;
+  actor: { type: 'human' | 'agent' | 'system'; agentId: string | null };
+  type: string;
+  from: TaskStatus | null;
+  to: TaskStatus | null;
+  message: string;
+  payload: unknown;
+}
+
+export interface AgentDto {
+  id: string;
+  name: string;
+  kind: string;
+  projectIds: string[];
+  token: string | null;
+  lastSeenAt: string | null;
+  online: boolean;
+  disabled: boolean;
+  createdAt: string;
+  currentTaskIds?: string[];
+  completedCount?: number;
+}
+
+export interface ProjectDto {
+  id: string;
+  name: string;
+  summary: string;
+  repoUrls: string[];
+  status: 'active' | 'paused' | 'archived';
+}
