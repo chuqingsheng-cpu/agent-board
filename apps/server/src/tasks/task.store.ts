@@ -172,8 +172,16 @@ export class TaskStore {
     });
   }
 
-  /** agent 提议任务：一律进待审核。 */
-  proposeByAgent(agentId: string, input: NewTask): Promise<TaskRow> {
+  /**
+   * agent 提议任务：进待审核。
+   * followup：完成报告里建议的后续任务，你说不用审（12-27），直接可领取。
+   */
+  proposeByAgent(
+    agentId: string,
+    input: NewTask,
+    opts: { followup?: boolean } = {},
+  ): Promise<TaskRow> {
+    const status: TaskStatus = opts.followup ? 'ready' : 'review';
     return this.run(async (q) => {
       const agent = await this.activeAgent(q, agentId);
       if (!agent.project_ids.includes(input.projectId)) {
@@ -183,7 +191,7 @@ export class TaskStore {
       const t = await this.insertTask(
         q,
         { ...input, assigneeAgentId: null },
-        'review',
+        status,
         'agent',
         agentId,
       );
@@ -193,8 +201,8 @@ export class TaskStore {
         { type: 'agent', agentId },
         'proposed',
         null,
-        'review',
-        '提议新任务',
+        status,
+        opts.followup ? '完成报告里建议的后续任务，直接可领取' : '提议新任务',
       );
       return t;
     });

@@ -21,6 +21,7 @@ agent 连上公告板时也会自动收到这些规矩（MCP 握手说明），�
   - block_task：卡在哪、需要人做什么
 - 大任务先用 create_subtask 拆成子任务，每个写清要求和验收标准；子任务交报告时逐条写验收结果（acceptance_results）；父任务要等子任务都完成或取消再交。
 - 要人拍板的事（选哪个方案、缺信息）：ask_user 提问，再 wait_for_answer 等回复；能自己定的不要问。
+- 交报告时生成的文件（报告、文档、日志）要传成任务附件（attach_file，或本地连接的 complete_task files），只在你电脑上的文件人拿不到。
 - 任务的附件用 read_attachment 读；长输出（设计文档、日志）用 attach_file 挂上去，报告里只写摘要。
 - 想到不属于手上任务的新任务：propose_task，等人审核，不要自己直接做。
 ```

@@ -23,6 +23,22 @@ const task = ref<TaskDto | null>(null);
 const events = ref<EventDto[]>([]);
 const subtasks = ref<TaskDto[]>([]);
 const attachments = ref<AttachmentDto[]>([]);
+
+/**
+ * 报告里的“PR / 文件”：网址照常是链接；文件名对上了附件就链到附件下载；
+ * 对不上的文件名不做成链接，写明只在 agent 电脑上。
+ */
+const reportLinks = computed(() =>
+  (task.value?.report?.links ?? []).map((l) => {
+    const text = l.trim();
+    if (/https?:\/\/|\]\(/i.test(text)) return { kind: 'md' as const, text };
+    const base = (text.split(/[\\/]/).pop() ?? '').toLowerCase();
+    const att = attachments.value.find((a) => a.name.toLowerCase() === base);
+    if (att) return { kind: 'att' as const, text, att };
+    const isFile = /[\\/]/.test(text) || /\.[a-z0-9]{1,6}$/i.test(text);
+    return { kind: isFile ? ('local' as const) : ('text' as const), text };
+  }),
+);
 const subtaskMode = ref<SubtaskMode>('review');
 const loading = ref(false);
 const editing = ref(false);
@@ -496,8 +512,22 @@ const acceptanceLines = computed(() =>
             ></template>
             <template v-if="task.report.links?.length"
               ><dt>PR / 文件</dt>
-              <dd><MdView :text="task.report.links.map((l) => `- ${l}`).join('\n')" /></dd
-            ></template>
+              <dd>
+                <div v-for="(x, i) in reportLinks" :key="i" class="rl" data-test="d-link">
+                  <MdView v-if="x.kind === 'md'" :text="x.text" compact />
+                  <template v-else-if="x.kind === 'att'"
+                    ><a :href="`/api/admin/attachments/${x.att!.id}?download=1`">{{ x.text }}</a>
+                    <span class="small muted"> · 附件，可下载</span></template
+                  >
+                  <template v-else
+                    >{{ x.text
+                    }}<span v-if="x.kind === 'local'" class="small warn">
+                      · 只在 agent 电脑上，没传上来</span
+                    ></template
+                  >
+                </div>
+              </dd></template
+            >
             <template v-if="task.report.tests"
               ><dt>测试</dt>
               <dd><MdView :text="task.report.tests" /></dd
@@ -513,7 +543,7 @@ const acceptanceLines = computed(() =>
             </template>
             <template v-if="task.report.followups?.length">
               <dt>遗留 / 建议后续</dt>
-              <dd>{{ task.report.followups.join('；') }}（已提议为新任务，在审核队列）</dd>
+              <dd>{{ task.report.followups.join('；') }}（已建成新任务，可领取）</dd>
             </template>
           </dl>
 
@@ -727,6 +757,16 @@ const acceptanceLines = computed(() =>
 </style>
 
 <style scoped>
+.rl {
+  font-size: 13px;
+  line-height: 1.8;
+}
+.rl a {
+  color: var(--ab-brand);
+}
+.rl .warn {
+  color: #c27c0e;
+}
 .subh .fold {
   font-weight: 400;
   color: var(--ab-brand);

@@ -154,9 +154,11 @@ describe('任务', () => {
       await admin.post('/api/admin/tasks', { projectId: p1.id, title: '原任务', mode: 'publish' })
     ).body.task;
     await agentCall(token).post(`/api/agent/tasks/${t.id}/claim`).expect(200);
-    await agentCall(token)
-      .post(`/api/agent/tasks/${t.id}/complete`, { summary: '好了', followups: ['补测试'] })
-      .expect(200);
+    await agentCall(token).post('/api/agent/tasks', {
+      project: p1.id,
+      title: '补测试',
+      parent: t.code,
+    });
     const q = (await admin.get('/api/admin/review').expect(200)).body.tasks;
     expect(q).toHaveLength(1);
     expect(q[0]).toMatchObject({

@@ -137,11 +137,13 @@ describe('干活', () => {
       report: { summary: '做完了', links: ['PR #3'] },
     });
     expect(done.body.proposed).toHaveLength(1);
+    // 完成报告里的后续任务不用审，直接可领取，别的 agent 也能领
     expect(done.body.proposed[0]).toMatchObject({
-      status: 'review',
+      status: 'ready',
       title: '补端到端测试',
       originId: t.id,
     });
+    await as(tokB).post(`/api/agent/tasks/${done.body.proposed[0].id}/claim`).expect(200);
 
     const detail = await as(tokA).get(`/api/agent/tasks/${t.id}`).expect(200);
     expect(detail.body.events.map((e: { type: string }) => e.type)).toEqual([

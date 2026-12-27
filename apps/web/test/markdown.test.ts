@@ -34,4 +34,9 @@ describe('卡片纯文字', () => {
       '完成 加了水印，见 PR 和 a.ts',
     );
   });
+
+  it('文件名不会被当成网址', () => {
+    expect(renderMd('产出：report.md 和 www.example.com')).not.toContain('<a');
+    expect(renderMd('见 https://example.com')).toContain('href="https://example.com"');
+  });
 });
