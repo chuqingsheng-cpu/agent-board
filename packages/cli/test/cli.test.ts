@@ -46,6 +46,8 @@ function fakeApi(over: Partial<BoardApi> = {}) {
       task: task({ code: 'T-0042-1', status: 'in_progress' }),
       mode: 'auto' as const,
     })),
+    ask: vi.fn(async () => ({ task: task({ status: 'in_progress' }) })),
+    waitAnswer: vi.fn(async () => ({ status: 'open' as const })),
     ...over,
   } satisfies BoardApi;
 }
@@ -164,6 +166,43 @@ describe('board', () => {
         ],
       }),
     );
+  });
+
+  it('ask 提问，wait 等回复：没回复退出码 3，有回复打印回答', async () => {
+    const a = await run(['ask', 'T-0042', '照片存哪？', '--option', 'SD 卡', '--option', '手机']);
+    expect(a.api.ask).toHaveBeenCalledWith('T-0042', {
+      intro: undefined,
+      questions: [
+        {
+          question: '照片存哪？',
+          options: [{ label: 'SD 卡' }, { label: '手机' }],
+          multiple: undefined,
+          allowText: true,
+        },
+      ],
+    });
+    expect(a.out).toContain('board wait T-0042');
+
+    const w0 = await run(['wait', 'T-0042', '--wait', '0']);
+    expect(w0.code).toBe(3);
+    expect(w0.api.waitAnswer).toHaveBeenCalledWith('T-0042', 0);
+
+    const api = fakeApi({
+      waitAnswer: vi.fn(async () => ({
+        status: 'answered' as const,
+        question: {
+          id: 'q',
+          intro: '',
+          items: [{ id: '1', text: '照片存哪？', options: [], multiple: false, allowText: true }],
+          status: 'answered' as const,
+          askedAt: '',
+          answers: [{ id: '1', choices: ['SD 卡'], text: '' }],
+        },
+      })),
+    });
+    const w1 = await run(['wait', 'T-0042'], api);
+    expect(w1.code).toBe(0);
+    expect(w1.out).toContain('答：SD 卡');
   });
 
   it('缺参数时提示用法，退出码 2', async () => {

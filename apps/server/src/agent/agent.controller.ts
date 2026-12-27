@@ -68,6 +68,18 @@ export class AgentController {
     return this.svc.createSubtask(a, id, body);
   }
 
+  @Post('tasks/:id/ask')
+  @HttpCode(200)
+  ask(@CurrentAgent() a: AgentRow, @Param('id') id: string, @Body() body: unknown) {
+    return this.svc.ask(a, id, body);
+  }
+
+  /** 等回复：?wait=秒（最多 25）。 */
+  @Get('tasks/:id/answer')
+  waitAnswer(@CurrentAgent() a: AgentRow, @Param('id') id: string, @Query('wait') wait?: string) {
+    return this.svc.waitAnswer(a, id, wait === undefined ? 25 : Number(wait) || 0);
+  }
+
   @Post('tasks/:id/comments')
   @HttpCode(201)
   comment(@CurrentAgent() a: AgentRow, @Param('id') id: string, @Body() body: unknown) {

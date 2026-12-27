@@ -1,4 +1,4 @@
-import type { ActorType, SubtaskMode, TaskStatus } from '@ab/shared';
+import type { ActorType, SubtaskMode, TaskQuestion, TaskStatus } from '@ab/shared';
 
 export interface Actor {
   type: ActorType;
@@ -37,6 +37,7 @@ export interface TaskRow {
   last_progress_msg: string | null;
   report: CompletionReport | null;
   block: BlockInfo | null;
+  question: TaskQuestion | null;
   created_by_type: 'human' | 'agent';
   created_by_agent_id: string | null;
   approved_at: Date | null;
@@ -49,6 +50,7 @@ export interface TaskRow {
   sub_done?: number;
   sub_open?: number;
   sub_review?: number;
+  sub_asking?: number;
   paused?: boolean;
 }
 

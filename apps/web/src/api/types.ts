@@ -29,7 +29,9 @@ export interface ProjectCard {
 }
 
 export interface AttentionItem {
-  kind: 'blocked' | 'review' | 'subtask' | 'paused' | 'lease';
+  kind: 'ask' | 'blocked' | 'review' | 'subtask' | 'paused' | 'lease';
+  /** kind=ask：几个问题 */
+  questionCount?: number;
   taskId: string;
   code: string;
   projectId: string;
@@ -49,6 +51,8 @@ export interface Overview {
     blocked: number;
     review: number;
     doneToday: number;
+    /** 在等你确认的任务数 */
+    asking?: number;
     agentsOnline: number;
     agentsTotal: number;
   };
@@ -107,6 +111,8 @@ export interface TaskDto {
     acceptanceResults?: { item: string; pass: boolean; note?: string }[];
   } | null;
   block: { reason: string; need: string } | null;
+  /** agent 提的、等你确认的问题（一个任务同时只有一个） */
+  question?: TaskQuestion | null;
   createdBy: { type: 'human' | 'agent'; agentId: string | null };
   approvedAt: string | null;
   doneAt: string | null;
@@ -114,9 +120,27 @@ export interface TaskDto {
   createdAt: string;
   updatedAt: string;
   /** 列表里有：子任务计数 */
-  subtasks?: { total: number; done: number; open: number; review: number };
+  subtasks?: { total: number; done: number; open: number; review: number; asking?: number };
   /** 在等子任务（等你分配或别的 agent 在做），租约暂停 */
   paused?: boolean;
+}
+
+export interface TaskQuestion {
+  id: string;
+  agentId: string;
+  intro: string;
+  items: {
+    id: string;
+    text: string;
+    options: { label: string; note?: string; recommended?: boolean }[];
+    multiple: boolean;
+    allowText: boolean;
+  }[];
+  status: 'open' | 'answered' | 'cancelled';
+  askedAt: string;
+  answers?: { id: string; choices: string[]; text: string }[];
+  answeredAt?: string;
+  seenAt?: string;
 }
 
 export interface EventDto {

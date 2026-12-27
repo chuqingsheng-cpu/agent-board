@@ -62,13 +62,14 @@ describe('远程 MCP（/mcp）', () => {
     await request(app.getHttpServer()).get('/mcp').expect(405);
   });
 
-  it('握手带使用规矩，有 11 个工具', async () => {
+  it('握手带使用规矩，有 13 个工具', async () => {
     const c = await remote();
     expect(c.getInstructions()).toContain('claim_task');
     const { tools } = await c.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
       [
         'add_comment',
+        'ask_user',
         'block_task',
         'claim_task',
         'complete_task',
@@ -79,6 +80,7 @@ describe('远程 MCP（/mcp）', () => {
         'propose_task',
         'release_task',
         'report_progress',
+        'wait_for_answer',
       ].sort(),
     );
     expect(tools.find((t) => t.name === 'list_tasks')!.description).toContain(
@@ -278,6 +280,48 @@ describe.skipIf(!existsSync(boardBin))('命令行 board', () => {
     expect(good).toContain('已标成已完成');
     const list = text(await c.callTool({ name: 'list_tasks', arguments: { project: '序拍匠' } }));
     expect(list).toContain('子任务 1/1 完成，都了结了');
+    await c.close();
+  });
+});
+
+describe('远程 MCP：等你确认', () => {
+  it('ask_user 提问，wait_for_answer 取回答', async () => {
+    const t = await store.createByHuman({ projectId: p1, title: '离线模式' }, 'publish');
+    const c = await remote();
+    await c.callTool({ name: 'claim_task', arguments: { task: t.id } });
+    const r = await c.callTool({
+      name: 'ask_user',
+      arguments: {
+        task: t.id,
+        intro: '两处要你定',
+        questions: [
+          {
+            question: '照片存哪',
+            options: [{ label: 'SD 卡', recommended: true }, { label: '手机' }],
+          },
+          { question: '离线多久提醒' },
+        ],
+      },
+    });
+    expect(text(r)).toContain('等你确认');
+    expect(
+      text(
+        await c.callTool({ name: 'wait_for_answer', arguments: { task: t.id, wait_seconds: 0 } }),
+      ),
+    ).toContain('还没回复');
+    const cur = (await store.get(t.id))!;
+    await store.answer(t.id, {
+      questionId: cur.question!.id,
+      answers: [
+        { id: '1', choices: ['SD 卡'] },
+        { id: '2', text: '30 分钟' },
+      ],
+    });
+    const got = text(
+      await c.callTool({ name: 'wait_for_answer', arguments: { task: t.id, wait_seconds: 0 } }),
+    );
+    expect(got).toContain('答：SD 卡');
+    expect(got).toContain('答：30 分钟');
     await c.close();
   });
 });

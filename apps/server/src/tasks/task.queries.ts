@@ -12,6 +12,8 @@ export const SUB_COLUMNS = `
   (SELECT count(*)::int FROM ab_tasks s WHERE s.parent_id = t.id
      AND s.status IN ('review','ready','in_progress','blocked')) AS sub_open,
   (SELECT count(*)::int FROM ab_tasks s WHERE s.parent_id = t.id AND s.status = 'review') AS sub_review,
+  (SELECT count(*)::int FROM ab_tasks s WHERE s.parent_id = t.id AND s.status = 'in_progress'
+     AND s.question->>'status' = 'open') AS sub_asking,
   (t.status = 'in_progress' AND ${pausedSql('t')}) AS paused`;
 
 const PRIORITY_ORDER = "array_position(ARRAY['P0','P1','P2'], t.priority)";

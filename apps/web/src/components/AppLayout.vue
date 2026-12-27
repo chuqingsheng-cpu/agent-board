@@ -30,6 +30,9 @@ onMounted(() => {
 onUnmounted(disconnectStream);
 
 const reviewCount = computed(() => board.overview?.totals.review ?? 0);
+const askCount = computed(() => board.overview?.totals.asking ?? 0);
+const badgeOf = (key?: 'review' | 'ask') =>
+  key === 'review' ? reviewCount.value : key === 'ask' ? askCount.value : 0;
 const projects = computed(() => board.overview?.projects ?? []);
 
 function projectHint(p: (typeof projects.value)[number]) {
@@ -42,7 +45,8 @@ function projectHint(p: (typeof projects.value)[number]) {
 
 const NAV = [
   { to: '/', label: '项目总览', icon: '▦' },
-  { to: '/review', label: '审核队列', icon: '✓', badge: true },
+  { to: '/questions', label: '等你确认', icon: '❓', badge: 'ask' as const },
+  { to: '/review', label: '审核队列', icon: '✓', badge: 'review' as const },
   { to: '/agents', label: 'Agents', icon: '◎' },
 ];
 const NAV_BOTTOM = [
@@ -74,7 +78,7 @@ async function toggleToasts() {
       <div class="logo"><span class="mk">AB</span>Agent 公告板</div>
       <router-link v-for="n in NAV" :key="n.to" :to="n.to" class="nav" :class="{ on: isOn(n.to) }">
         <span class="ic">{{ n.icon }}</span>{{ n.label }}
-        <span v-if="n.badge && reviewCount" class="cnt">{{ reviewCount }}</span>
+        <span v-if="badgeOf(n.badge)" class="cnt" :class="n.badge">{{ badgeOf(n.badge) }}</span>
       </router-link>
       <div class="sg">项目</div>
       <router-link
@@ -150,6 +154,9 @@ async function toggleToasts() {
 
     <nav class="tabbar">
       <router-link to="/" :class="{ on: isOn('/') }">▦<br />总览</router-link>
+      <router-link to="/questions" :class="{ on: isOn('/questions') }"
+        >❓<br />确认 {{ askCount || '' }}</router-link
+      >
       <router-link to="/review" :class="{ on: isOn('/review') }"
         >✓<br />审核 {{ reviewCount || '' }}</router-link
       >

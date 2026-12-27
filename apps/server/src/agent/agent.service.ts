@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  AskBody,
   BlockBody,
   CommentBody,
   CompleteBody,
@@ -13,7 +14,7 @@ import { NotFound } from '../common/errors.filter';
 import { ProjectsService, projectDto, type ProjectRow } from '../projects/projects.service';
 import { eventDto, taskDto } from '../tasks/task.dto';
 import { TaskQueries, parseStatuses } from '../tasks/task.queries';
-import { TaskStore } from '../tasks/task.store';
+import { TaskStore, answerText } from '../tasks/task.store';
 import { agentActor } from '../tasks/task.types';
 
 /**
@@ -123,6 +124,34 @@ export class AgentService {
     const t = await this.visibleTask(a, ref);
     await this.store.comment(t.id, agentActor(a.id), b.body);
     return { ok: true as const };
+  }
+
+  /** 提问等你确认。 */
+  async ask(a: AgentRow, ref: string, body: unknown) {
+    const b = AskBody.parse(body);
+    const t = await this.visibleTask(a, ref);
+    return { task: taskDto(await this.store.ask(t.id, a.id, b)) };
+  }
+
+  /**
+   * 等回复：最多等 waitSec 秒（上限 25，云函数一次请求有时长上限），有回复就返回。
+   * status：answered 有回复了；open 还在等；cancelled 问题作废了；none 没有问题。
+   */
+  async waitAnswer(a: AgentRow, ref: string, waitSec = 25) {
+    const first = await this.visibleTask(a, ref);
+    const deadline = Date.now() + Math.max(0, Math.min(25, waitSec)) * 1000;
+    for (let t = first; ;) {
+      const q = t.question;
+      if (!q) return { status: 'none' as const };
+      if (q.status === 'answered') {
+        await this.store.markAnswerSeen(t.id);
+        return { status: 'answered' as const, question: q, text: answerText(q) };
+      }
+      if (q.status === 'cancelled') return { status: 'cancelled' as const, question: q };
+      if (Date.now() >= deadline) return { status: 'open' as const, question: q };
+      await new Promise((r) => setTimeout(r, 1500));
+      t = (await this.store.get(t.id)) ?? t;
+    }
   }
 
   /** 在自己领着的任务里拆子任务。返回子任务和这次按哪种模式处理的。 */

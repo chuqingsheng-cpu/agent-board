@@ -26,6 +26,7 @@ export const taskDto = (t: TaskRow) => ({
   lastProgress: t.last_progress_msg,
   report: t.report,
   block: t.block,
+  question: t.question ?? null,
   createdBy: { type: t.created_by_type, agentId: t.created_by_agent_id },
   approvedAt: t.approved_at,
   doneAt: t.done_at,
@@ -37,6 +38,7 @@ export const taskDto = (t: TaskRow) => ({
           done: t.sub_done ?? 0,
           open: t.sub_open ?? 0,
           review: t.sub_review ?? 0,
+          asking: t.sub_asking ?? 0,
         }
       : undefined,
   paused: t.paused ?? undefined,

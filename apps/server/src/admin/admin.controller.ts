@@ -14,6 +14,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  AnswerBody,
   SUBTASK_MODES,
   SubtaskBody,
   TASK_STATUSES,
@@ -299,6 +300,35 @@ export class AdminController {
         parentTitle: t.parent_title,
       })),
     };
+  }
+
+  /** 等你确认：所有项目里开着的问题，带项目名、提问的 agent。 */
+  @Get('questions')
+  async questions() {
+    const rows = await this.db.query<TaskRow & { project_name: string; agent_name: string | null }>(
+      `SELECT t.*, p.name AS project_name, a.name AS agent_name
+         FROM ab_tasks t
+         JOIN ab_projects p ON p.id = t.project_id AND p.status <> 'archived'
+         LEFT JOIN ab_agents a ON a.id = t.claimed_by_agent_id
+        WHERE t.status = 'in_progress' AND t.question->>'status' = 'open'
+        ORDER BY t.question->>'askedAt'`,
+    );
+    return {
+      tasks: rows.map((t) => ({
+        ...taskDto(t),
+        projectName: t.project_name,
+        agentName: t.agent_name,
+      })),
+    };
+  }
+
+  /** 回答 agent 的问题，答案送回给它。 */
+  @Post('tasks/:id/answer')
+  @HttpCode(200)
+  async answer(@Param('id') id: string, @Body() body: unknown) {
+    const b = AnswerBody.parse(body);
+    await this.mustGet(id);
+    return { task: taskDto(await this.store.answer(id, b)) };
   }
 
   @Get('tasks/:id')

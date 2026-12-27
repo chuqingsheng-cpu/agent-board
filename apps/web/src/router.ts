@@ -5,12 +5,14 @@ import ConnectPage from './pages/ConnectPage.vue';
 import LoginPage from './pages/LoginPage.vue';
 import OverviewPage from './pages/OverviewPage.vue';
 import ProjectsPage from './pages/ProjectsPage.vue';
+import QuestionsPage from './pages/QuestionsPage.vue';
 import ReviewPage from './pages/ReviewPage.vue';
 
 export const routes = [
   { path: '/login', component: LoginPage },
   { path: '/', component: OverviewPage },
   { path: '/p/:id', component: BoardPage },
+  { path: '/questions', component: QuestionsPage },
   { path: '/review', component: ReviewPage },
   { path: '/agents', component: AgentsPage },
   { path: '/projects', component: ProjectsPage },

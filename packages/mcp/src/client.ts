@@ -105,6 +105,15 @@ export class BoardClient implements BoardApi {
       body,
     );
   }
+  ask(task: string, body: Parameters<BoardApi['ask']>[1]) {
+    return this.req<Awaited<ReturnType<BoardApi['ask']>>>('POST', `${this.t(task)}/ask`, body);
+  }
+  waitAnswer(task: string, waitSec = 25) {
+    return this.req<Awaited<ReturnType<BoardApi['waitAnswer']>>>(
+      'GET',
+      `${this.t(task)}/answer?wait=${waitSec}`,
+    );
+  }
   propose(body: Parameters<BoardApi['propose']>[0]) {
     return this.req<Awaited<ReturnType<BoardApi['propose']>>>('POST', '/tasks', body);
   }

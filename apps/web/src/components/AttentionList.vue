@@ -7,6 +7,7 @@ defineProps<{ items: AttentionItem[] }>();
 const emit = defineEmits<{ open: [item: AttentionItem] }>();
 
 const META = {
+  ask: { label: '等你确认', color: 'var(--ab-s-review)', action: '回答' },
   blocked: { label: '受阻', color: 'var(--ab-s-blocked)', action: '处理' },
   lease: { label: '租约将到期', color: 'var(--ab-s-review)', action: '查看' },
   review: { label: '待审核', color: 'var(--ab-s-review)', action: '审核' },
@@ -32,6 +33,9 @@ const META = {
           }}<template v-if="it.kind === 'blocked' && it.need"
             >：<b>{{ it.need }}</b></template
           >
+          <span v-else-if="it.kind === 'ask'" class="muted">
+            · {{ it.agentName }} 问了 {{ it.questionCount }} 个问题
+          </span>
           <span v-else-if="it.kind === 'review'" class="muted">
             · {{ it.proposedBy ? `${it.proposedBy} 提议` : '你的草稿' }}
           </span>

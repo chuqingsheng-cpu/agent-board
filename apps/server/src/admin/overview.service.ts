@@ -61,7 +61,8 @@ export class OverviewService {
         `SELECT t.id, t.seq, t.parent_seq, t.sub_no, t.project_id, t.title, t.last_progress_msg, t.progress_pct, t.lease_expires_at,
                 a.id AS agent_id, a.name AS agent_name, a.kind AS agent_kind
            FROM ab_tasks t JOIN ab_agents a ON a.id = t.claimed_by_agent_id
-          WHERE t.status = 'in_progress' ORDER BY t.claimed_at`,
+          -- agent 的步骤（子任务）不单独列，看父任务就行
+          WHERE t.status = 'in_progress' AND t.parent_id IS NULL ORDER BY t.claimed_at`,
       ),
       this.db.query<{
         project_id: string;
@@ -98,22 +99,29 @@ export class OverviewService {
         updated_at: Date;
         paused: boolean;
         parent_title: string | null;
+        asking: boolean;
+        question_count: number | null;
       }>(
         `SELECT t.id, t.seq, t.parent_seq, t.sub_no, t.project_id, p.name AS project_name, t.title, t.status, t.priority, t.block,
                 t.created_by_type, c.name AS creator_name, a.name AS agent_name, t.lease_expires_at, t.updated_at,
-                (t.status = 'in_progress' AND ${pausedSql('t')}) AS paused, par.title AS parent_title
+                (t.status = 'in_progress' AND ${pausedSql('t')}) AS paused, par.title AS parent_title,
+                (t.status = 'in_progress' AND t.question->>'status' = 'open') AS asking,
+                jsonb_array_length(t.question->'items') AS question_count
            FROM ab_tasks t
            JOIN ab_projects p ON p.id = t.project_id AND p.status <> 'archived'
            LEFT JOIN ab_agents c ON c.id = t.created_by_agent_id
            LEFT JOIN ab_agents a ON a.id = t.claimed_by_agent_id
            LEFT JOIN ab_tasks par ON par.id = t.parent_id
           WHERE t.status IN ('blocked', 'review')
+             -- agent 在等你确认：排最前
+             OR (t.status = 'in_progress' AND t.question->>'status' = 'open')
              -- 租约快到期；等子任务暂停计时的不算，暂停超过 PAUSE_WARN_HOURS 小时才提醒
              OR (t.status = 'in_progress' AND NOT ${pausedSql('t')}
                  AND t.lease_expires_at < now() + make_interval(mins => $1::int))
              OR (t.status = 'in_progress' AND ${pausedSql('t')}
                  AND t.lease_expires_at < now() - make_interval(hours => $2::int))
-          ORDER BY CASE t.status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
+          ORDER BY CASE WHEN t.status = 'in_progress' AND t.question->>'status' = 'open' THEN 0
+                        WHEN t.status = 'blocked' THEN 1 WHEN t.status = 'in_progress' THEN 2 ELSE 3 END,
                    array_position(ARRAY['P0','P1','P2'], t.priority), t.updated_at`,
         [LEASE_WARN_MIN, PAUSE_WARN_HOURS],
       ),
@@ -198,12 +206,14 @@ export class OverviewService {
         blocked: sum(cards, (c) => c.counts.blocked),
         review: sum(cards, (c) => c.counts.review),
         doneToday: sum(cards, (c) => c.doneToday),
+        asking: attention.filter((t) => t.asking).length,
         agentsOnline: agents[0]?.online ?? 0,
         agentsTotal: agents[0]?.total ?? 0,
       },
       attention: attention.map((t) => ({
-        kind:
-          t.status === 'blocked'
+        kind: t.asking
+          ? 'ask'
+          : t.status === 'blocked'
             ? 'blocked'
             : t.status === 'review'
               ? t.parent_seq != null
@@ -223,6 +233,7 @@ export class OverviewService {
         proposedBy: t.created_by_type === 'agent' ? t.creator_name : null,
         agentName: t.agent_name,
         leaseExpiresAt: t.lease_expires_at,
+        questionCount: t.asking ? (t.question_count ?? 0) : undefined,
       })),
       projects: cards,
     };

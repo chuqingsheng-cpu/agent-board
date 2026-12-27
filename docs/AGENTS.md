@@ -20,6 +20,7 @@ agent 连上公告板时也会自动收到这些规矩（MCP 握手说明），�
   - complete_task：摘要、做了什么、PR / 文件、测试结果、遗留问题、建议的后续任务（用 Markdown 写，会排版显示）
   - block_task：卡在哪、需要人做什么
 - 大任务先用 create_subtask 拆成子任务，每个写清要求和验收标准；子任务交报告时逐条写验收结果（acceptance_results）；父任务要等子任务都完成或取消再交。
+- 要人拍板的事（选哪个方案、缺信息）：ask_user 提问，再 wait_for_answer 等回复；能自己定的不要问。
 - 想到不属于手上任务的新任务：propose_task，等人审核，不要自己直接做。
 ```
 

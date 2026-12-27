@@ -163,9 +163,32 @@ const reported = task({
     links: ['https://github.com/me/workflow/pull/52'],
   },
 });
+const asking = task({
+  status: 'in_progress',
+  claimedByAgentId: 'a1',
+  title: '离线模式',
+  question: {
+    id: 'q1',
+    agentId: 'a1',
+    intro: '两处要你**定**',
+    items: [
+      {
+        id: '1',
+        text: '照片存哪？',
+        options: [{ label: 'SD 卡', recommended: true }, { label: '手机' }],
+        multiple: false,
+        allowText: true,
+      },
+      { id: '2', text: '离线多久提醒？', options: [], multiple: false, allowText: true },
+    ],
+    status: 'open',
+    askedAt: iso(3),
+  },
+});
 const tasks: TaskDto[] = [
   big,
   reported,
+  asking,
   ...subs,
   task({ status: 'draft' }),
   task({ status: 'review', createdBy: { type: 'agent', agentId: 'a1' } }),
@@ -248,6 +271,10 @@ function fakeFetch(url: string, init?: RequestInit) {
   if (url.startsWith('/api/admin/tasks?project=')) return json({ tasks });
   if (url === `/api/admin/tasks/${blocked.id}` && (init?.method ?? 'GET') === 'GET')
     return json({ task: blocked, events });
+  if (url === `/api/admin/tasks/${asking.id}` && (init?.method ?? 'GET') === 'GET')
+    return json({ task: asking, events: [], subtasks: [], subtaskMode: 'auto' });
+  if (url === `/api/admin/tasks/${asking.id}/answer`)
+    return json({ task: { ...asking, question: { ...asking.question, status: 'answered' } } });
   if (url === `/api/admin/tasks/${reported.id}` && (init?.method ?? 'GET') === 'GET')
     return json({ task: reported, events: [], subtasks: [], subtaskMode: 'review' });
   if (url === `/api/admin/tasks/${big.id}` && (init?.method ?? 'GET') === 'GET')
@@ -435,5 +462,40 @@ describe('任务详情弹窗', () => {
     expect(localStorage.getItem('ab.detailFullscreen')).toBe('1');
     expect(document.querySelector('.ab-detail.is-full')).not.toBeNull();
     expect(document.querySelector('[data-test="d-full"]')!.textContent).toContain('退出全屏');
+  });
+});
+
+describe('等你确认', () => {
+  it('卡片标着等你确认；详情里选一个、填一个，发给 agent', async () => {
+    const { w } = await mountBoard(`/p/p1?task=${asking.id}`);
+    const card = w.findAll('[data-test="task-card"]').find((c) => c.text().includes('离线模式'))!;
+    expect(card.find('[data-test="card-ask"]').text()).toContain('2 个问题');
+
+    const box = document.querySelector('[data-test="ask-box"]')!;
+    expect(box.querySelector('strong')!.textContent).toBe('定');
+    expect(box.textContent).toContain('agent 推荐');
+    // 推荐项默认选上；第二题填空
+    const texts = box.querySelectorAll('textarea');
+    const t2 = texts[1] as HTMLTextAreaElement;
+    t2.value = '30 分钟';
+    t2.dispatchEvent(new Event('input'));
+    await flushPromises();
+    (box.querySelector('[data-test="ask-send"]') as HTMLButtonElement).click();
+    await flushPromises();
+    const post = calls.find((c) => c.url === `/api/admin/tasks/${asking.id}/answer`)!;
+    expect(post.body).toEqual({
+      questionId: 'q1',
+      answers: [
+        { id: '1', choices: ['SD 卡'], text: '' },
+        { id: '2', choices: [], text: '30 分钟' },
+      ],
+    });
+  });
+
+  it('没答完不发', async () => {
+    await mountBoard(`/p/p1?task=${asking.id}`);
+    (document.querySelector('[data-test="ask-send"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(calls.find((c) => c.url.endsWith('/answer'))).toBeUndefined();
   });
 });
