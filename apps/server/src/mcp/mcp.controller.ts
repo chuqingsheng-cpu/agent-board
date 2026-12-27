@@ -46,9 +46,11 @@ function toBoardError(e: unknown): never {
 export class McpController {
   constructor(private readonly svc: AgentService) {}
 
-  private api(a: AgentRow): BoardApi {
+  private api(a: AgentRow, origin: string): BoardApi {
     const s = this.svc;
-    const raw: { [K in keyof BoardApi]: (...args: Parameters<BoardApi[K]>) => unknown } = {
+    const raw: {
+      [K in keyof BoardApi]: (...args: Parameters<NonNullable<BoardApi[K]>>) => unknown;
+    } = {
       me: () => s.me(a),
       listProjects: () => s.listProjects(a),
       listTasks: (q) => s.listTasks(a, q),
@@ -63,6 +65,11 @@ export class McpController {
       createSubtask: (p, b) => s.createSubtask(a, p, b),
       ask: (t, b) => s.ask(a, t, b),
       waitAnswer: (t, w) => s.waitAnswer(a, t, w),
+      attach: (t, f) => s.attach(a, t, { name: f.name, mime: f.mime, data: Buffer.from(f.data) }),
+      readAttachment: async (t, att) => {
+        const r = await s.readAttachment(a, t, att);
+        return r.url ? { ...r, url: origin + r.url } : r;
+      },
     };
     const wrapped = Object.entries(raw).map(([k, fn]) => [
       k,
@@ -81,7 +88,8 @@ export class McpController {
   @Post()
   @UseGuards(AgentGuard)
   async handle(@CurrentAgent() a: AgentRow, @Req() req: Request, @Res() res: Response) {
-    const server = createBoardServer(this.api(a), { remote: true });
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const server = createBoardServer(this.api(a, origin), { remote: true });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

@@ -119,3 +119,41 @@ export interface TaskQuestion {
   answeredAt?: string;
   seenAt?: string;
 }
+
+// ---------- 附件（设计稿 confirm-attach 第 6 节） ----------
+
+/** 单个附件最大 4 MB，一个任务最多 20 个。 */
+export const ATTACHMENT_MAX_BYTES = 4 * 1024 * 1024;
+export const ATTACHMENTS_PER_TASK = 20;
+
+const TEXT_EXT =
+  /\.(md|markdown|txt|log|json|csv|tsv|ya?ml|xml|html?|css|js|mjs|ts|tsx|vue|py|sql|sh|toml|ini)$/i;
+
+/** 能当文本读的附件（Markdown、文本、JSON、CSV、代码…）。 */
+export function isTextAttachment(name: string, mime: string): boolean {
+  return (
+    mime.startsWith('text/') ||
+    /^application\/(json|xml|x-yaml|yaml|javascript|sql)/.test(mime) ||
+    TEXT_EXT.test(name)
+  );
+}
+
+/** 附件名：去掉路径和控制字符，最长 200 字。 */
+export function cleanAttachmentName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? '';
+  // eslint-disable-next-line no-control-regex
+  const s = base.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  return s.slice(0, 200);
+}
+
+export interface AttachmentDto {
+  id: string;
+  taskId: string;
+  name: string;
+  mime: string;
+  size: number;
+  /** 能当文本读 */
+  text: boolean;
+  by: { type: 'human' | 'agent'; agentId: string | null };
+  createdAt: string;
+}

@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,7 +62,7 @@ describe('远程 MCP（/mcp）', () => {
     await request(app.getHttpServer()).get('/mcp').expect(405);
   });
 
-  it('握手带使用规矩，有 13 个工具', async () => {
+  it('握手带使用规矩，有 15 个工具', async () => {
     const c = await remote();
     expect(c.getInstructions()).toContain('claim_task');
     const { tools } = await c.listTools();
@@ -70,6 +70,7 @@ describe('远程 MCP（/mcp）', () => {
       [
         'add_comment',
         'ask_user',
+        'attach_file',
         'block_task',
         'claim_task',
         'complete_task',
@@ -78,6 +79,7 @@ describe('远程 MCP（/mcp）', () => {
         'list_projects',
         'list_tasks',
         'propose_task',
+        'read_attachment',
         'release_task',
         'report_progress',
         'wait_for_answer',
@@ -200,6 +202,22 @@ describe.skipIf(!existsSync(stdioBin))('本地 stdio 版（npx agent-board-mcp�
       const list = text(await c.callTool({ name: 'list_tasks', arguments: {} }));
       expect(list).toContain('项目：序拍匠');
       expect(list).toContain('序拍匠的任务');
+
+      // 本地版能直接传本机文件、把附件存到本机
+      const t = (await store.createByHuman({ projectId: p1, title: '挂附件' }, 'publish')).id;
+      await c.callTool({ name: 'claim_task', arguments: { task: t } });
+      writeFileSync(join(dir, 'log.bin'), Buffer.from([0, 1, 2, 250]));
+      expect(
+        text(await c.callTool({ name: 'attach_file', arguments: { task: t, path: 'log.bin' } })),
+      ).toContain('已挂到任务上：- log.bin');
+      const saved = text(
+        await c.callTool({
+          name: 'read_attachment',
+          arguments: { task: t, attachment: 'log.bin', save_to: 'out/copy.bin' },
+        }),
+      );
+      expect(saved).toContain('已存到');
+      expect([...readFileSync(join(dir, 'out/copy.bin'))]).toEqual([0, 1, 2, 250]);
       await c.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

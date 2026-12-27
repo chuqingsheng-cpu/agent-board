@@ -1,4 +1,5 @@
 import type { SubtaskMode, TaskStatus } from '@ab/shared';
+export type { AttachmentDto } from '@ab/shared';
 
 export type ProjectState = 'blocked' | 'review' | 'active' | 'idle' | 'paused';
 

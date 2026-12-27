@@ -50,7 +50,7 @@ export async function testDb(): Promise<Db> {
         : await PgliteDb.open();
   if (url) {
     await db.query(
-      'DROP TABLE IF EXISTS ab_login_attempts, ab_task_events, ab_tasks, ab_agents, ab_projects, ab_migrations CASCADE',
+      'DROP TABLE IF EXISTS ab_attachment_chunks, ab_attachments, ab_login_attempts, ab_task_events, ab_tasks, ab_agents, ab_projects, ab_migrations CASCADE',
     );
   }
   await migrate(db);

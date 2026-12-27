@@ -9,6 +9,7 @@ describe('迁移', () => {
     const all: string[] = [];
     for (let n = await rollbackLast(db); n; n = await rollbackLast(db)) all.push(n);
     expect(all).toEqual([
+      '007_attachments',
       '006_questions',
       '005_steps_default',
       '004_subtasks',
@@ -27,6 +28,7 @@ describe('迁移', () => {
       '004_subtasks',
       '005_steps_default',
       '006_questions',
+      '007_attachments',
     ]);
     await db.close();
   });

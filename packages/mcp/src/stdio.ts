@@ -4,6 +4,8 @@
  * 环境变量：BOARD_URL、BOARD_TOKEN，可选 BOARD_PROJECT。
  * 启动时读当前目录的 git remote，list_tasks / propose_task 不传项目时自动用它。
  */
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, resolve } from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { BoardClient } from './client.js';
 import { detectRepoUrl } from './git.js';
@@ -22,6 +24,15 @@ const repoUrl = await detectRepoUrl();
 const server = createBoardServer(new BoardClient(url, token), {
   defaultRepoUrl: repoUrl,
   defaultProject: process.env.BOARD_PROJECT || null,
+  files: {
+    read: async (p) => ({ name: basename(p), data: new Uint8Array(await readFile(resolve(p))) }),
+    write: async (p, data) => {
+      const abs = resolve(p);
+      await mkdir(dirname(abs), { recursive: true });
+      await writeFile(abs, data);
+      return abs;
+    },
+  },
 });
 await server.connect(new StdioServerTransport());
 // stdout 归 MCP 协议用，日志只能写 stderr

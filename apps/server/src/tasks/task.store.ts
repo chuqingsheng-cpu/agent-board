@@ -830,6 +830,11 @@ export class TaskStore {
     if (p?.claimed_by_agent_id) await this.renewFamily(q, parentId, p.claimed_by_agent_id);
   }
 
+  /** 只记一条时间线（比如加了附件），不改任务。 */
+  async note(taskId: string, actor: Actor, type: string, message: string, payload?: unknown) {
+    await this.run((q) => this.event(q, taskId, actor, type, null, null, message, payload));
+  }
+
   private async event(
     q: Queryable,
     taskId: string,

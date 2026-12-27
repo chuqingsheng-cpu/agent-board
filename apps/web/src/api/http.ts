@@ -31,3 +31,23 @@ export async function api<T>(
   }
   return data as T;
 }
+
+/** 上传附件：请求体是文件本身，?name=文件名。 */
+export async function uploadAttachment<T>(taskId: string, file: Blob, name: string): Promise<T> {
+  const res = await fetch(
+    `/api/admin/tasks/${taskId}/attachments?name=${encodeURIComponent(name)}`,
+    {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': file.type || 'application/octet-stream' },
+      body: file,
+    },
+  );
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : {};
+  if (!res.ok) {
+    if (res.status === 401) onUnauthorized();
+    throw new ApiError(res.status, data.error ?? String(res.status), data.message ?? '上传失败');
+  }
+  return data as T;
+}

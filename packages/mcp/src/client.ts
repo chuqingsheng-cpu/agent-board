@@ -26,6 +26,11 @@ export class BoardClient implements BoardApi {
     } catch (e) {
       throw new BoardError(`连不上公告板 ${this.base}：${(e as Error).message}`, 0, 'network');
     }
+    return (await this.json(res)) as T;
+  }
+
+  /** 读 JSON 响应；不是 2xx 就按接口的报错抛 BoardError。 */
+  private async json(res: Response): Promise<unknown> {
     const text = await res.text();
     let data: Record<string, unknown> = {};
     try {
@@ -43,7 +48,7 @@ export class BoardClient implements BoardApi {
         Array.isArray(data.projects) ? (data.projects as Project[]) : undefined,
       );
     }
-    return data as T;
+    return data;
   }
 
   private t = (task: string) => `/tasks/${encodeURIComponent(task)}`;
@@ -116,5 +121,44 @@ export class BoardClient implements BoardApi {
   }
   propose(body: Parameters<BoardApi['propose']>[0]) {
     return this.req<Awaited<ReturnType<BoardApi['propose']>>>('POST', '/tasks', body);
+  }
+  async attach(task: string, file: { name: string; mime?: string; data: Uint8Array }) {
+    const res = await this.raw(
+      'POST',
+      `${this.t(task)}/attachments?name=${encodeURIComponent(file.name)}`,
+      file.data,
+      file.mime || 'application/octet-stream',
+    );
+    return (await this.json(res)) as Awaited<ReturnType<BoardApi['attach']>>;
+  }
+  async readAttachment(task: string, attachment: string) {
+    const r = await this.req<Awaited<ReturnType<BoardApi['readAttachment']>>>(
+      'GET',
+      `${this.t(task)}/attachments/${encodeURIComponent(attachment)}`,
+    );
+    return r.url ? { ...r, url: this.base + r.url } : r;
+  }
+  async downloadAttachment(task: string, attachment: string) {
+    const res = await this.raw(
+      'GET',
+      `${this.t(task)}/attachments/${encodeURIComponent(attachment)}/raw`,
+    );
+    if (!res.ok) await this.json(res);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  private async raw(method: 'GET' | 'POST', path: string, body?: Uint8Array, type?: string) {
+    try {
+      return await this.fetchImpl(`${this.base}/api/agent${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          ...(type ? { 'content-type': type } : {}),
+        },
+        body: body as BodyInit | undefined,
+      });
+    } catch (e) {
+      throw new BoardError(`连不上公告板 ${this.base}：${(e as Error).message}`, 0, 'network');
+    }
   }
 }

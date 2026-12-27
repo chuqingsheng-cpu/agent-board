@@ -48,6 +48,31 @@ function fakeApi(over: Partial<BoardApi> = {}) {
     })),
     ask: vi.fn(async () => ({ task: task({ status: 'in_progress' }) })),
     waitAnswer: vi.fn(async () => ({ status: 'open' as const })),
+    attach: vi.fn(async (_t: string, f: { name: string; data: Uint8Array }) => ({
+      attachment: {
+        id: 'att1',
+        taskId: 'id-1',
+        name: f.name,
+        mime: 'text/plain',
+        size: f.data.length,
+        text: true,
+        by: { type: 'agent' as const, agentId: 'a1' },
+        createdAt: '',
+      },
+    })),
+    readAttachment: vi.fn(async () => ({
+      attachment: {
+        id: 'att1',
+        taskId: 'id-1',
+        name: '设计.md',
+        mime: 'text/markdown',
+        size: 9,
+        text: true,
+        by: { type: 'human' as const, agentId: null },
+        createdAt: '',
+      },
+      text: '# 设计\n正文',
+    })),
     ...over,
   } satisfies BoardApi;
 }
@@ -203,6 +228,24 @@ describe('board', () => {
     const w1 = await run(['wait', 'T-0042'], api);
     expect(w1.code).toBe(0);
     expect(w1.out).toContain('答：SD 卡');
+  });
+
+  it('attach 上传本地文件，attachment 读附件', async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = await mkdtemp(join(tmpdir(), 'ab-cli-'));
+    const f = join(dir, '日志.txt');
+    await writeFile(f, 'hello');
+    const a = await run(['attach', 'T-0042', f]);
+    expect(a.code).toBe(0);
+    expect(a.api.attach).toHaveBeenCalledWith('T-0042', {
+      name: '日志.txt',
+      data: new Uint8Array(Buffer.from('hello')),
+    });
+    expect(a.out).toBe('已挂上 日志.txt');
+    const r = await run(['attachment', 'T-0042', '设计.md']);
+    expect(r.out).toContain('正文');
   });
 
   it('缺参数时提示用法，退出码 2', async () => {

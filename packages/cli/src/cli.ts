@@ -1,3 +1,5 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   BoardClient,
@@ -29,6 +31,9 @@ const HELP = `board：AI agents 任务公告板的命令行
   ask <任务> <问题> [--option <选项>]... [--multiple] [--intro <背景>]
                                     要人拍板时提问（一次一个问题；不给选项就是填空）
   wait <任务> [--wait 25]           等人回答，最多等这么多秒
+  attach <任务> <文件>...           把文件挂到任务上当附件（每个最大 4 MB）
+  attachment <任务> <附件名或id> [--out <路径>]
+                                    读附件：文本直接打印，--out 存到文件
   propose <标题> [--description ..] [--acceptance ..] [--priority P0|P1|P2] [--label ..]... [--parent <任务>]
   comment <任务> <内容>
 
@@ -71,6 +76,7 @@ const OPTIONS = {
   acc: { type: 'string', multiple: true },
   option: { type: 'string', multiple: true },
   multiple: { type: 'boolean' },
+  out: { type: 'string' },
   intro: { type: 'string' },
   wait: { type: 'string' },
 } as const;
@@ -277,6 +283,35 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
                 : '这个任务上没有问题',
         );
         return r.status === 'answered' ? 0 : 3;
+      }
+      case 'attach': {
+        const task = need(0, '任务编号');
+        const files = args.slice(1);
+        if (!files.length) throw new UsageError('要给文件路径');
+        const done = [];
+        for (const f of files) {
+          const r = await api.attach(task, {
+            name: basename(f),
+            data: new Uint8Array(await readFile(f)),
+          });
+          done.push(r.attachment);
+        }
+        print(done, done.map((a) => `已挂上 ${a.name}`).join('\n'));
+        break;
+      }
+      case 'attachment': {
+        const task = need(0, '任务编号');
+        const att = need(1, '附件名或 id');
+        if (v.out) {
+          if (!api.downloadAttachment) throw new UsageError('这个连接不能下载附件');
+          const data = await api.downloadAttachment(task, att);
+          await writeFile(v.out, data);
+          print({ saved: v.out, size: data.length }, `已存到 ${v.out}`);
+          break;
+        }
+        const r = await api.readAttachment(task, att);
+        print(r, r.text ?? `不是文本，用 --out <路径> 存下来（下载地址 ${r.url}）`);
+        break;
       }
       case 'comment': {
         const task = need(0, '任务编号');

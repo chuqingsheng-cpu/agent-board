@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpException,
@@ -10,6 +11,8 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  Res,
   Sse,
   UseGuards,
 } from '@nestjs/common';
@@ -21,6 +24,7 @@ import {
   TransitionError,
   type TaskAction,
 } from '@ab/shared';
+import type { Request, Response } from 'express';
 import { interval, map, merge, type Observable } from 'rxjs';
 import { z } from 'zod';
 import { AgentsService, type AgentRow } from '../auth/agents.service';
@@ -30,6 +34,8 @@ import { DB } from '../db/db.module';
 import type { Db } from '../db/db';
 import { EventBus } from '../events/event-bus';
 import { ProjectsService, projectDto } from '../projects/projects.service';
+import { AttachmentStore } from '../tasks/attachment.store';
+import { sendAttachment, uploaded } from '../tasks/attachment.http';
 import { eventDto, taskDto } from '../tasks/task.dto';
 import { TaskStore } from '../tasks/task.store';
 import { SUB_COLUMNS } from '../tasks/task.queries';
@@ -108,6 +114,7 @@ export class AdminController {
     private readonly agents: AgentsService,
     private readonly store: TaskStore,
     private readonly bus: EventBus,
+    private readonly attachments: AttachmentStore,
   ) {}
 
   // ---------- 首页 ----------
@@ -334,17 +341,47 @@ export class AdminController {
   @Get('tasks/:id')
   async getTask(@Param('id') id: string) {
     const t = await this.mustGet(id);
-    const [events, subs, mode] = await Promise.all([
+    const [events, subs, mode, attachments] = await Promise.all([
       this.store.events(id),
       t.parent_id ? Promise.resolve([]) : this.store.subtasks(id),
       this.store.mode(t),
+      this.attachments.list(id),
     ]);
     return {
+      attachments,
       task: taskDto(t),
       subtaskMode: mode,
       subtasks: subs.map(taskDto),
       events: events.map(eventDto),
     };
+  }
+
+  // ---------- 附件 ----------
+
+  /** 上传附件：请求体是文件原始内容，?name=文件名。 */
+  @Post('tasks/:id/attachments')
+  @HttpCode(201)
+  async attach(@Param('id') id: string, @Req() req: Request) {
+    await this.mustGet(id);
+    return { attachment: await this.attachments.add(id, HUMAN, uploaded(req)) };
+  }
+
+  /** 看 / 下载附件：?download=1 下载；图片直接显示，别的都当下载。 */
+  @Get('attachments/:aid')
+  async getAttachment(
+    @Param('aid') aid: string,
+    @Query('download') download: string | undefined,
+    @Res() res: Response,
+  ) {
+    const row = await this.attachments.get(aid);
+    if (!row) throw new TransitionError('附件不存在', 'not_found');
+    const [dto] = (await this.attachments.list(row.task_id)).filter((x) => x.id === aid);
+    sendAttachment(res, dto, await this.attachments.content(row), download === '1');
+  }
+
+  @Delete('attachments/:aid')
+  deleteAttachment(@Param('aid') aid: string) {
+    return this.attachments.remove(aid, HUMAN);
   }
 
   @Post('tasks')
