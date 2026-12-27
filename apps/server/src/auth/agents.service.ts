@@ -15,7 +15,7 @@ export interface AgentRow {
   created_at: Date;
 }
 
-const KINDS = ['claude-code', 'codex', 'antigravity', 'cursor', 'custom'];
+const KINDS = ['claude-code', 'codex', 'antigravity', 'cursor', 'workbuddy', 'custom'];
 
 @Injectable()
 export class AgentsService {
