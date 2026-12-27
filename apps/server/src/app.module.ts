@@ -8,6 +8,7 @@ import { DbModule } from './db/db.module';
 import { EventsModule } from './events/event-bus';
 import { HealthController } from './health.controller';
 import { CronController } from './internal/cron.controller';
+import { PluginController } from './plugin/plugin.controller';
 import { ProjectsModule } from './projects/projects.module';
 import { TasksModule } from './tasks/tasks.module';
 
@@ -21,7 +22,7 @@ import { TasksModule } from './tasks/tasks.module';
     AgentModule,
     AdminModule,
   ],
-  controllers: [HealthController, CronController],
+  controllers: [HealthController, CronController, PluginController],
   providers: [{ provide: APP_FILTER, useClass: DomainErrorFilter }],
 })
 export class AppModule {}

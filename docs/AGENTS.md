@@ -23,6 +23,19 @@ agent 连上公告板时也会自动收到这些规矩（MCP 握手说明），�
 - 想到不属于手上任务的新任务：propose_task，等人审核，不要自己直接做。
 ```
 
+## 插件（推荐）
+
+公告板在 `/api/plugin/agent-board.zip` 提供插件包（地址已填好，没有令牌），网页“接入说明”顶上有下载按钮和每个工具的安装命令。包里：
+
+| 目录                       | 给谁                         | 装了什么                                                                                |
+| -------------------------- | ---------------------------- | --------------------------------------------------------------------------------------- |
+| `claude/`                  | Claude Code                  | 连接（安装后 `/plugin configure` 填令牌，存进凭据库）+ 三个 skill                       |
+| `codex/`                   | Codex                        | 三个 skill。Codex 0.180 的本地插件还不能在安装时填令牌，连接仍写 `~/.codex/config.toml` |
+| `antigravity/agent-board/` | Antigravity                  | 连接（令牌是插件变量，在 Plugins 页填）+ 三个 skill                                     |
+| `skills/`                  | 任何支持 Agent Skills 的工具 | 只有 skill，拷到 `~/.agents/skills` 或 `~/.claude/skills`                               |
+
+三个 skill：`agent-board`（使用规矩，agent 自己会用）、`board`（看看公告板）、`next-task`（领下一个任务开工）。
+
 ## 可选：结束前检查有没有没交代的任务（Claude Code）
 
 [hooks/board-stop-check.mjs](hooks/board-stop-check.mjs) 是一个 Stop 钩子：agent 想结束时，如果它在公告板上还有进行中的任务，就拦下来，提醒它先 `complete_task` 或 `block_task`。把文件拷进仓库，在 `.claude/settings.json` 里加：

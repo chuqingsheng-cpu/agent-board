@@ -4,11 +4,24 @@ import { onMounted, onUnmounted } from 'vue';
 import AgentChip from '@/components/AgentChip.vue';
 import AppLayout from '@/components/AppLayout.vue';
 import SnippetTabs from '@/components/SnippetTabs.vue';
-import { AGENTS_MD, RULE_FILES } from '@/connect';
+import {
+  AGENTS_MD,
+  baseUrl,
+  PLUGIN_TABS,
+  pluginSnippet,
+  pluginZipUrl,
+  RULE_FILES,
+  type PluginTab,
+} from '@/connect';
 import { relTime } from '@/status';
 import { agents, loadAgents, onBoardEvent } from '@/store';
 
-/** 接入说明：配置 → 写规矩 → 试一下（设计稿第 9 节）。第 3 步实时显示哪个 agent 连上过。 */
+/**
+ * 接入说明：先装插件（推荐），再是手动配置 → 写规矩 → 试一下（设计稿第 9 节）。
+ * 第 3 步实时显示哪个 agent 连上过。
+ */
+const zipUrl = pluginZipUrl(baseUrl());
+const renderPlugin = (t: string) => pluginSnippet(t as PluginTab);
 onMounted(loadAgents);
 const off = onBoardEvent(() => void loadAgents());
 onUnmounted(off);
@@ -22,6 +35,26 @@ async function copyRules() {
 <template>
   <AppLayout title="接入说明">
     <div class="steps">
+      <section class="ab-card" data-test="plugin">
+        <h4>推荐 · 装插件，连接和规矩一次装好</h4>
+        <p class="small">
+          <a :href="zipUrl" download class="dl">
+            <el-button size="small" type="primary">下载插件包</el-button>
+          </a>
+          <span class="muted"
+            >解压到用户目录下的 agent-board-plugin 文件夹，再按你用的工具运行：</span
+          >
+        </p>
+        <SnippetTabs :tabs="PLUGIN_TABS" :render="renderPlugin" />
+        <p class="small muted">
+          装好后多了三个 skill：agent-board（使用规矩，agent
+          自己会用）、board（看看公告板）、next-task（领下一个任务开工）。 Claude Code、Antigravity
+          装了插件，下面第 1、2 步可以跳过；Codex 还要做第 1 步。包里没有令牌，令牌在
+          <router-link to="/agents">Agents 页</router-link>
+          生成，安装时填。Windows 上把 ~ 换成 %USERPROFILE%。
+        </p>
+      </section>
+
       <section class="ab-card">
         <h4>第 1 步 · 配置 agent</h4>
         <SnippetTabs />
@@ -76,6 +109,9 @@ async function copyRules() {
 </template>
 
 <style scoped>
+.dl {
+  margin-right: 8px;
+}
 .steps {
   display: grid;
   gap: 12px;

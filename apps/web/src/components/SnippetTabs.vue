@@ -3,10 +3,20 @@ import { ElMessage } from 'element-plus';
 import { computed, ref } from 'vue';
 import { baseUrl, snippet, SNIPPET_TABS, type SnippetTab } from '@/connect';
 
-/** 一组配置片段的标签页，带复制按钮。 */
-const props = defineProps<{ token?: string; initial?: SnippetTab }>();
-const tab = ref<SnippetTab>(props.initial ?? 'Claude Code');
-const code = computed(() => snippet(tab.value, baseUrl(), props.token));
+/**
+ * 一组配置片段的标签页，带复制按钮。默认是连接配置；传 tabs 和 render 可以换成别的片段（比如插件安装命令）。
+ */
+const props = defineProps<{
+  token?: string;
+  initial?: string;
+  tabs?: readonly string[];
+  render?: (tab: string) => string;
+}>();
+const tabs = computed(() => props.tabs ?? SNIPPET_TABS);
+const tab = ref<string>(props.initial ?? tabs.value[0]);
+const code = computed(() =>
+  props.render ? props.render(tab.value) : snippet(tab.value as SnippetTab, baseUrl(), props.token),
+);
 
 async function copy() {
   await navigator.clipboard.writeText(code.value);
@@ -17,9 +27,7 @@ async function copy() {
 <template>
   <div>
     <div class="tabs">
-      <span v-for="t in SNIPPET_TABS" :key="t" :class="{ on: t === tab }" @click="tab = t">{{
-        t
-      }}</span>
+      <span v-for="t in tabs" :key="t" :class="{ on: t === tab }" @click="tab = t">{{ t }}</span>
     </div>
     <div class="wrap">
       <pre class="code" data-test="snippet">{{ code }}</pre>

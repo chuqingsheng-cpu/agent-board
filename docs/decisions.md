@@ -53,3 +53,5 @@
 - 2026-12-27 · 驳回子任务直接取消它（不回草稿），父任务时间线记原因。你可以强制完成（新动作 `finish`，要写说明），没做完的子任务一起取消；取消父任务也一样。
 - 2026-12-27 · 网页：看板默认只放父任务卡片（筛选可让子任务单独显示），卡片写子任务完成数、“N 个等你分配”、在等子任务时写“等子任务”；详情抽屉加子任务清单、模式切换、你自己加子任务、强制完成；审核队列子任务默认交回拆它的 agent，可一次批准同一个父任务的全部；项目设置和任务表单加子任务模式。
 - 2026-12-27 · 接入说明改成全局配置：Claude Code 用 `--scope user`，Codex 直接连远程地址（`~/.codex/config.toml` 的 `url` + `http_headers`，不再需要 npm 包），新增 Antigravity（`~/.gemini/config/mcp_config.json`）；规矩放各工具的全局规则文件，不用每个仓库写。agent 类型加 antigravity。
+- 2026-12-27 · 插件（你说开工）：公告板在 `/api/plugin/agent-board.zip` 按自己的地址打包，不用登录（包里没有令牌），一个包给 Claude Code、Codex、Antigravity 各放一份，外加单独的 skill。仓库是私有的，所以不从 GitHub 装。zip 自己写（只存不压缩），不引依赖。
+- 2026-12-27 · 实测：Claude Code 2.1.358 装上后连接正常（令牌用 userConfig 的 sensitive 项）；Codex 0.180 本地插件能装 skill，但插件里的远程连接不支持安装时填令牌（authStatus unsupported，连上 401），所以 Codex 插件只放 skill，连接仍用 config.toml，两者一起实测 11 个工具都在；Antigravity 没有能装的命令行，按官方文档写（`mcp_config.json` + `variables`），没实测。
