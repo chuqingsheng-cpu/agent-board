@@ -54,8 +54,68 @@ export const ProposeBody = z
   })
   .refine((b) => b.project || b.repoUrl, { message: '要给 project 或 repoUrl' });
 
+/** agent 提问等你确认（设计稿 confirm-attach-design 第 3、4 节）：一次最多 5 个问题。 */
+export const AskBody = z.object({
+  intro: z.string().max(5000).optional(),
+  questions: z
+    .array(
+      z.object({
+        question: text(2000),
+        options: z
+          .array(
+            z.object({
+              label: text(200),
+              note: z.string().max(500).optional(),
+              recommended: z.boolean().optional(),
+            }),
+          )
+          .max(10)
+          .optional(),
+        multiple: z.boolean().optional(),
+        allowText: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(5),
+});
+
+export const AnswerBody = z.object({
+  questionId: z.string().min(1),
+  answers: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        choices: z.array(z.string().max(200)).max(10).optional(),
+        text: z.string().max(5000).optional(),
+      }),
+    )
+    .min(1)
+    .max(5),
+});
+
 export type ProgressInput = z.infer<typeof ProgressBody>;
 export type CompleteInput = z.infer<typeof CompleteBody>;
 export type BlockInput = z.infer<typeof BlockBody>;
 export type ProposeInput = z.infer<typeof ProposeBody>;
 export type SubtaskInput = z.infer<typeof SubtaskBody>;
+export type AskInput = z.infer<typeof AskBody>;
+export type AnswerInput = z.infer<typeof AnswerBody>;
+
+/** 任务上等你确认的问题（存在任务的 question 字段里，一个任务同时只有一个）。 */
+export interface TaskQuestion {
+  id: string;
+  agentId: string;
+  intro: string;
+  items: {
+    id: string;
+    text: string;
+    options: { label: string; note?: string; recommended?: boolean }[];
+    multiple: boolean;
+    allowText: boolean;
+  }[];
+  status: 'open' | 'answered' | 'cancelled';
+  askedAt: string;
+  answers?: { id: string; choices: string[]; text: string }[];
+  answeredAt?: string;
+  seenAt?: string;
+}

@@ -7,6 +7,7 @@ import type { EventDto, TaskDto } from '@/api/types';
 import { leaseLeftMin, relTime, STATUS_LABELS, statusColor } from '@/status';
 import { agentName, agents, loadAgents, onBoardEvent, projectList } from '@/store';
 import AgentChip from './AgentChip.vue';
+import AskBox from './AskBox.vue';
 import MdView from './MdView.vue';
 import TaskForm from './TaskForm.vue';
 
@@ -413,6 +414,18 @@ const acceptanceLines = computed(() =>
 
       <div class="db" :class="{ two: full && !narrow }">
         <div class="colL">
+          <!-- agent 在等你确认 -->
+          <AskBox
+            v-if="task.question?.status === 'open'"
+            :task="task"
+            class="blk o0"
+            @answered="
+              (t) => {
+                emit('changed', t);
+                load();
+              }
+            "
+          />
           <!-- 进行中：进度和租约 -->
           <div v-if="task.status === 'in_progress'" class="blk o1">
             <h5>进度</h5>
@@ -725,6 +738,9 @@ const acceptanceLines = computed(() =>
 .db .colL,
 .db .colR {
   display: contents;
+}
+.o0 {
+  order: 0;
 }
 .o1 {
   order: 1;

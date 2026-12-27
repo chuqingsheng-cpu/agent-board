@@ -1,11 +1,15 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import {
   LEASE_MINUTES,
   MAX_SUBTASKS,
   TransitionError,
   resolveTransition,
+  type AnswerInput,
+  type AskInput,
   type SubtaskInput,
   type SubtaskMode,
+  type TaskQuestion,
   type TaskAction,
   type TaskStatus,
 } from '@ab/shared';
@@ -14,6 +18,7 @@ import type { Db, Queryable } from '../db/db';
 import { EventBus, type BoardEvent } from '../events/event-bus';
 import {
   SYSTEM,
+  agentActor,
   type Actor,
   type BlockInfo,
   type CompletionReport,
@@ -426,6 +431,10 @@ export class TaskStore {
         );
       }
       const set = this.patchFor(action, cur, opts);
+      // 任务离开“进行中”（完成、受阻、放弃、取消……），还开着的问题作废
+      if (cur.question?.status === 'open' && to !== 'in_progress') {
+        set.question = JSON.stringify({ ...cur.question, status: 'cancelled' });
+      }
       const cols = Object.keys(set);
       const assigns = cols.map((c, i) => `${c} = $${i + 3}`).join(', ');
       const [t] = await q.query<TaskRow>(
@@ -519,6 +528,119 @@ export class TaskStore {
     });
   }
 
+  // ---------- 等你确认 ----------
+
+  /** agent 在自己领着的进行中任务上提问。一个任务同时只能有一个问题开着。 */
+  ask(taskId: string, agentId: string, input: AskInput): Promise<TaskRow> {
+    return this.run(async (q) => {
+      const cur = await this.getIn(q, taskId);
+      if (!cur) throw new TransitionError('任务不存在', 'not_found');
+      await this.activeAgent(q, agentId);
+      if (cur.status !== 'in_progress' || cur.claimed_by_agent_id !== agentId) {
+        throw new TransitionError('只能在你领着的进行中任务上提问', 'not_owner');
+      }
+      if (cur.question?.status === 'open') {
+        throw new TransitionError(
+          '这个任务已经有问题在等确认，先用 wait_for_answer 等回复',
+          'conflict',
+        );
+      }
+      const question: TaskQuestion = {
+        id: randomUUID(),
+        agentId,
+        intro: input.intro?.trim() ?? '',
+        items: input.questions.map((x, i) => {
+          const options = (x.options ?? []).map((o) => ({
+            label: o.label.trim(),
+            ...(o.note?.trim() ? { note: o.note.trim() } : {}),
+            ...(o.recommended ? { recommended: true } : {}),
+          }));
+          return {
+            id: String(i + 1),
+            text: x.question.trim(),
+            options,
+            multiple: !!x.multiple && options.length > 1,
+            allowText: options.length === 0 || !!x.allowText,
+          };
+        }),
+        status: 'open',
+        askedAt: new Date().toISOString(),
+      };
+      const [t] = await q.query<TaskRow>(
+        `UPDATE ab_tasks SET question = $2, version = version + 1, updated_at = now()
+          WHERE id = $1 AND version = ${Number(cur.version)} RETURNING *`,
+        [taskId, JSON.stringify(question)],
+      );
+      if (!t) throw raced();
+      await this.touchAgent(q, agentId);
+      const n = question.items.length;
+      await this.event(
+        q,
+        taskId,
+        agentActor(agentId),
+        'ask',
+        null,
+        null,
+        question.intro || (n === 1 ? question.items[0].text : `${n} 个问题等你确认`),
+        { question },
+      );
+      return t;
+    });
+  }
+
+  /** 你回答问题。答完租约重新算 30 分钟，agent 接着做。 */
+  answer(taskId: string, input: AnswerInput): Promise<TaskRow> {
+    return this.run(async (q) => {
+      const cur = await this.getIn(q, taskId);
+      if (!cur) throw new TransitionError('任务不存在', 'not_found');
+      const qs = cur.question;
+      if (!qs || qs.id !== input.questionId || qs.status !== 'open') {
+        throw new TransitionError('这个问题已经回答过或作废了，请刷新', 'conflict');
+      }
+      const answers = qs.items.map((item) => {
+        const a = input.answers.find((x) => x.id === item.id);
+        const choices = (a?.choices ?? []).filter((c) => item.options.some((o) => o.label === c));
+        const text = a?.text?.trim() ?? '';
+        if (!item.multiple && choices.length > 1) {
+          throw new TransitionError(`第 ${item.id} 个问题只能选一个`, 'invalid');
+        }
+        if (!choices.length && !text) {
+          throw new TransitionError(`第 ${item.id} 个问题还没回答`, 'invalid');
+        }
+        return { id: item.id, choices, text };
+      });
+      const next: TaskQuestion = {
+        ...qs,
+        status: 'answered',
+        answers,
+        answeredAt: new Date().toISOString(),
+      };
+      const [t] = await q.query<TaskRow>(
+        `UPDATE ab_tasks SET question = $2,
+                lease_expires_at = CASE WHEN status = 'in_progress'
+                  THEN now() + interval '${LEASE_MINUTES} minutes' ELSE lease_expires_at END,
+                version = version + 1, updated_at = now()
+          WHERE id = $1 AND version = ${Number(cur.version)} RETURNING *`,
+        [taskId, JSON.stringify(next)],
+      );
+      if (!t) throw raced();
+      await this.event(q, taskId, { type: 'human' }, 'answer', null, null, answerText(next), {
+        questionId: qs.id,
+        answers,
+      });
+      return t;
+    });
+  }
+
+  /** agent 取到了回复：记一下，看板上不再显示“有回复”。 */
+  async markAnswerSeen(taskId: string): Promise<void> {
+    await this.db.query(
+      `UPDATE ab_tasks SET question = jsonb_set(question, '{seenAt}', to_jsonb(now()::text))
+        WHERE id = $1 AND question->>'status' = 'answered' AND question->>'seenAt' IS NULL`,
+      [taskId],
+    );
+  }
+
   /** 把租约过期的“进行中”放回“可领取”，返回被收回的任务 id。 */
   expireLeases(now: Date = new Date()): Promise<string[]> {
     return this.run(async (q) => {
@@ -528,6 +650,8 @@ export class TaskStore {
              FROM ab_tasks t
              JOIN ab_tasks root ON root.id = COALESCE(t.parent_id, t.id)
             WHERE t.status = 'in_progress' AND t.lease_expires_at <= $1
+              -- 在等你确认的不收回
+              AND t.question->>'status' IS DISTINCT FROM 'open'
               -- 父任务在等子任务（等你分配、别的 agent 在做）时，领着它的 agent 不算断线
               AND NOT (t.claimed_by_agent_id IS NOT DISTINCT FROM root.claimed_by_agent_id
                        AND root.status = 'in_progress' AND ${pausedSql('root')})
@@ -846,3 +970,14 @@ const STATUS_TEXT: Record<TaskStatus, string> = {
   done: '已完成',
   cancelled: '已取消',
 };
+
+/** 回答写成一段话：① 选项；补充 ② 填空…… */
+export function answerText(qs: TaskQuestion): string {
+  const n = ['①', '②', '③', '④', '⑤'];
+  return (qs.answers ?? [])
+    .map((a, i) => {
+      const parts = [a.choices.join('、'), a.text].filter(Boolean).join('；');
+      return `${qs.items.length > 1 ? (n[i] ?? `${i + 1}.`) + ' ' : ''}${parts}`;
+    })
+    .join('\n');
+}

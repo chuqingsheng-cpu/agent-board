@@ -1,4 +1,4 @@
-import type { Project, SubtaskMode, Task, TaskEvent } from './api.js';
+import type { Project, SubtaskMode, Task, TaskEvent, TaskQuestion } from './api.js';
 
 export const MODE_LABEL: Record<SubtaskMode, string> = {
   off: '不允许拆子任务',
@@ -29,6 +29,9 @@ export function taskLine(t: Task, me?: string) {
   if (t.status === 'in_progress' && t.lastProgress) bits.push(`— 最新进度：${t.lastProgress}`);
   if (t.status === 'blocked' && t.block) bits.push(`— 卡在：${t.block.reason}`);
   if (t.reviewNote) bits.push(`— 审核意见：${t.reviewNote}`);
+  if (t.question?.status === 'open') bits.push('— 在等人确认，用 wait_for_answer 等回复');
+  else if (t.question?.status === 'answered' && !t.question.seenAt)
+    bits.push('— 人回答了你的问题，用 wait_for_answer 取回答');
   if (t.parentCode) bits.push(`（${t.parentCode} 的子任务）`);
   const s = t.subtasks;
   if (s && s.total) {
@@ -60,6 +63,7 @@ export function taskFull(
       `最新进度：${t.lastProgress}${t.progressPct != null ? `（${t.progressPct}%）` : ''}`,
     );
   if (t.block) lines.push(`受阻：${t.block.reason}\n需要人做：${t.block.need}`);
+  if (t.question && t.question.status !== 'cancelled') lines.push('', questionText(t.question));
   lines.push(
     '',
     '## 说明',
@@ -85,6 +89,26 @@ export function taskFull(
     lines.push('', '## 人留下的话（最近的在后）');
     for (const e of notes.slice(-10))
       lines.push(`- ${e.at} ${e.actor.type === 'human' ? '人' : 'agent'}：${e.message}`);
+  }
+  return lines.join('\n');
+}
+
+/** 问题和回答写成给 agent 看的文字。 */
+export function questionText(q: TaskQuestion): string {
+  const lines = [q.status === 'open' ? '## 在等人确认的问题' : '## 人对你问题的回答'];
+  if (q.intro) lines.push(q.intro);
+  for (const item of q.items) {
+    lines.push(`${item.id}. ${item.text}`);
+    const a = q.answers?.find((x) => x.id === item.id);
+    if (a) {
+      if (a.choices.length) lines.push(`   答：${a.choices.join('、')}`);
+      if (a.text) lines.push(`   ${a.choices.length ? '补充' : '答'}：${a.text}`);
+    } else {
+      for (const o of item.options)
+        lines.push(
+          `   - ${o.label}${o.recommended ? '（你推荐的）' : ''}${o.note ? `：${o.note}` : ''}`,
+        );
+    }
   }
   return lines.join('\n');
 }

@@ -4,6 +4,7 @@ import {
   BoardError,
   detectRepoUrl,
   projectLine,
+  questionText,
   taskFull,
   taskLine,
   withScope,
@@ -25,6 +26,9 @@ const HELP = `board：AI agents 任务公告板的命令行
                                     在你领着的任务里拆子任务
   block <任务> --reason <卡在哪> --need <需要人做什么>
   release <任务> [--reason <原因>]   放弃，回到可领取
+  ask <任务> <问题> [--option <选项>]... [--multiple] [--intro <背景>]
+                                    要人拍板时提问（一次一个问题；不给选项就是填空）
+  wait <任务> [--wait 25]           等人回答，最多等这么多秒
   propose <标题> [--description ..] [--acceptance ..] [--priority P0|P1|P2] [--label ..]... [--parent <任务>]
   comment <任务> <内容>
 
@@ -65,6 +69,10 @@ const OPTIONS = {
   fail: { type: 'string', multiple: true },
   req: { type: 'string' },
   acc: { type: 'string', multiple: true },
+  option: { type: 'string', multiple: true },
+  multiple: { type: 'boolean' },
+  intro: { type: 'string' },
+  wait: { type: 'string' },
 } as const;
 
 class UsageError extends Error {}
@@ -235,6 +243,40 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
             : `${r.task.code} 已创建，等人分配`,
         );
         break;
+      }
+      case 'ask': {
+        const task = need(0, '任务编号');
+        const question = args.slice(1).join(' ') || flag(undefined, '问题（写在任务编号后面）');
+        const r = await api.ask(task, {
+          intro: v.intro,
+          questions: [
+            {
+              question,
+              options: (v.option ?? []).map((label) => ({ label })),
+              multiple: v.multiple,
+              allowText: true,
+            },
+          ],
+        });
+        print(r, `已在 ${r.task.code} 上提问，等人确认。用 board wait ${r.task.code} 等回复`);
+        break;
+      }
+      case 'wait': {
+        const task = need(0, '任务编号');
+        const sec = v.wait === undefined ? 25 : Number(v.wait);
+        if (!Number.isFinite(sec) || sec < 0) throw new UsageError('--wait 要写秒数');
+        const r = await api.waitAnswer(task, Math.min(25, sec));
+        print(
+          r,
+          r.status === 'answered' && r.question
+            ? questionText(r.question)
+            : r.status === 'open'
+              ? '还没回复'
+              : r.status === 'cancelled'
+                ? '问题已作废'
+                : '这个任务上没有问题',
+        );
+        return r.status === 'answered' ? 0 : 3;
       }
       case 'comment': {
         const task = need(0, '任务编号');

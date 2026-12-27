@@ -41,6 +41,8 @@ export interface Task {
   subtasks?: { total: number; done: number; open: number; review: number };
   /** 在等子任务（等人分配或别的 agent 在做），租约暂停 */
   paused?: boolean;
+  /** 等人确认的问题（一个任务同时只有一个） */
+  question?: TaskQuestion | null;
   /** 只在 list 里有：你提议的任务被退回时的意见 */
   reviewNote?: string | null;
 }
@@ -65,6 +67,40 @@ export interface CompleteInput {
 }
 
 export type SubtaskMode = 'off' | 'auto' | 'review';
+
+export interface TaskQuestion {
+  id: string;
+  intro: string;
+  items: {
+    id: string;
+    text: string;
+    options: { label: string; note?: string; recommended?: boolean }[];
+    multiple: boolean;
+    allowText: boolean;
+  }[];
+  status: 'open' | 'answered' | 'cancelled';
+  askedAt: string;
+  answers?: { id: string; choices: string[]; text: string }[];
+  answeredAt?: string;
+  seenAt?: string;
+}
+
+export interface AskInput {
+  intro?: string;
+  questions: {
+    question: string;
+    options?: { label: string; note?: string; recommended?: boolean }[];
+    multiple?: boolean;
+    allowText?: boolean;
+  }[];
+}
+
+export interface AnswerResult {
+  status: 'answered' | 'open' | 'cancelled' | 'none';
+  question?: TaskQuestion;
+  /** 回答写成的一段话（answered 时有） */
+  text?: string;
+}
 
 export interface SubtaskInput {
   title: string;
@@ -112,6 +148,8 @@ export interface BoardApi {
     parent: string,
     body: SubtaskInput,
   ): Promise<{ task: Task; mode: 'auto' | 'review' }>;
+  ask(task: string, body: AskInput): Promise<{ task: Task }>;
+  waitAnswer(task: string, waitSec?: number): Promise<AnswerResult>;
 }
 
 /** 接口报错：带状态码、错误码；找不到项目时带上你能进的项目列表。 */

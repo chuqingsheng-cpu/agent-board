@@ -8,12 +8,16 @@ import AgentChip from './AgentChip.vue';
 /** 看板上的一张任务卡片（设计稿第 3 节）。 */
 defineProps<{ task: TaskDto; selected?: boolean }>();
 defineEmits<{ open: [] }>();
+
+/** 这个任务或它的某个步骤在等你确认。 */
+const asking = (t: TaskDto) =>
+  t.status === 'in_progress' && (t.question?.status === 'open' || !!t.subtasks?.asking);
 </script>
 
 <template>
   <div
     class="tk"
-    :class="{ sel: selected, blocked: task.status === 'blocked' }"
+    :class="{ sel: selected, blocked: task.status === 'blocked', ask: asking(task) }"
     data-test="task-card"
     @click="$emit('open')"
   >
@@ -31,6 +35,11 @@ defineEmits<{ open: [] }>();
       >
     </div>
     <div class="t">{{ task.title }}</div>
+    <div v-if="asking(task)" class="askt" data-test="card-ask">
+      等你确认<template v-if="task.question?.status === 'open'">
+        · {{ task.question.items.length }} 个问题</template
+      ><template v-else> · 在某个步骤上</template>
+    </div>
     <div class="m">
       <template v-if="task.claimedByAgentId">
         <AgentChip :id="task.claimedByAgentId" :name="agentName(task.claimedByAgentId)" />
@@ -79,6 +88,20 @@ defineEmits<{ open: [] }>();
 </template>
 
 <style scoped>
+.tk.ask {
+  border: 1.5px solid var(--ab-s-review);
+  box-shadow: 0 0 0 3px #ffe8cc;
+}
+.askt {
+  display: inline-block;
+  font-size: 11px;
+  color: #fff;
+  background: var(--ab-s-review);
+  border-radius: 4px;
+  padding: 0 6px;
+  line-height: 18px;
+  margin: 2px 0 4px;
+}
 .tk {
   background: #fff;
   border: 1px solid var(--ab-line);
