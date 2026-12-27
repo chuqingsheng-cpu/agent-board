@@ -58,3 +58,4 @@
 - 2026-12-27 · 对话安装（设计稿 chat-install-design.html，你定了按建议）：Agents 页添加 agent 后的弹窗顶上给“发给 agent 的一句话”（带地址和令牌），agent 用 curl 读 `/api/install?tool=…`，自己写配置、装 skill（`/api/plugin/skills/<名字>/SKILL.md`）。直接写配置文件而不是走插件：五个工具一个做法。令牌放进那句话里，泄露就在 Agents 页重置。接入说明页顶上换成“在对话里装”，插件包、手动配置、规则文件收进“其他装法”。agent 类型加 WorkBuddy（`~/.workbuddy/mcp.json`）。
 - 2026-12-27 · 实测对话安装的步骤：Claude Code（`claude mcp add` 和手写 `~/.claude.json` 两种）都连上；Codex 的 config.toml 连上 11 个工具，`~/.agents/skills` 里的 3 个技能都认到。WorkBuddy、Antigravity、Cursor 按官方文档写，没实测。
 - 2026-12-27 · 任务详情改成居中弹窗，可以全屏（设计稿 detail-dialog-design.html，你定了按建议）：所有任务都用弹窗；全屏记在浏览器里，Esc 先退出全屏；全屏分两栏（左报告和说明，右子任务和时间线），窄于 900px 变一栏，手机直接占满。报告、说明、受阻原因、进度、时间线里的文字按 Markdown 显示（markdown-it，不执行 HTML，只认 http(s)/mailto 链接，新标签页打开）；卡片上去掉 Markdown 记号只放一行字。规矩和 complete_task 的说明里加了“报告用 Markdown 写”。
+- 2026-12-27 · 子任务当作 agent 的工作步骤（设计稿 confirm-attach-design 第 1 节，你定了按建议）：项目默认“自动开始”（迁移 005，已有“等我分配”的项目一并改成自动开始），看板只放顶层任务，去掉“子任务单独显示”；网页上叫“agent 的步骤”。想审拆分的项目仍可在项目设置里选“等我分配”。

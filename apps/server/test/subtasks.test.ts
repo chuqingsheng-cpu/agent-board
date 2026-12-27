@@ -152,9 +152,18 @@ describe('自动开始', () => {
   });
 });
 
-describe('等我分配（项目默认）', () => {
-  it('子任务进待审核；你批准并指派给别的 agent；父任务等子任务时不会被收回', async () => {
+describe('项目默认是自动开始', () => {
+  it('没设模式时，agent 拆的子任务直接归它，不进审核队列', async () => {
     const t = await parentClaimedByA();
+    const r = await as(tokA).post(`/api/agent/tasks/${t.id}/subtasks`, sub('推送')).expect(201);
+    expect(r.body).toMatchObject({ mode: 'auto', task: { status: 'in_progress' } });
+    expect((await admin.get('/api/admin/review').expect(200)).body.tasks).toEqual([]);
+  });
+});
+
+describe('等我分配', () => {
+  it('子任务进待审核；你批准并指派给别的 agent；父任务等子任务时不会被收回', async () => {
+    const t = await parentClaimedByA('review');
     const r = await as(tokA).post(`/api/agent/tasks/${t.id}/subtasks`, sub('推送')).expect(201);
     expect(r.body).toMatchObject({ mode: 'review', task: { status: 'review' } });
     const s = r.body.task;

@@ -20,8 +20,8 @@ defineEmits<{ open: [] }>();
     <div class="m">
       {{ task.code }} <span class="pri" :class="task.priority">{{ task.priority }}</span>
       <span v-if="task.parentCode" class="parent">↳ {{ task.parentCode }}</span>
-      <span v-if="task.paused" class="lease" title="有子任务在等你分配或别的 agent 在做，租约暂停"
-        >等子任务</span
+      <span v-if="task.paused" class="lease" title="有步骤在等你分配或别的 agent 在做，租约暂停"
+        >等步骤</span
       >
       <span
         v-else-if="task.status === 'in_progress'"
@@ -72,7 +72,7 @@ defineEmits<{ open: [] }>();
       <span class="mini"
         ><b :style="{ width: (task.subtasks.done / task.subtasks.total) * 100 + '%' }"
       /></span>
-      子任务 {{ task.subtasks.done }}/{{ task.subtasks.total }}
+      步骤 {{ task.subtasks.done }}/{{ task.subtasks.total }}
       <span v-if="task.subtasks.review" class="wait">{{ task.subtasks.review }} 个等你分配</span>
     </div>
   </div>

@@ -143,7 +143,7 @@ export class TaskStore {
       'SELECT subtask_mode FROM ab_projects WHERE id = $1',
       [t.project_id],
     );
-    return p?.subtask_mode ?? 'review';
+    return p?.subtask_mode ?? 'auto';
   }
 
   events(taskId: string): Promise<TaskEventRow[]> {

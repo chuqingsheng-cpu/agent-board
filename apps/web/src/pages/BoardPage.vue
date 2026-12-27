@@ -31,7 +31,6 @@ const filter = ref({
   label: '',
   priority: '',
   showCancelled: false,
-  showSubtasks: false,
 });
 const doneExpanded = ref(false);
 const DONE_LIMIT = 10;
@@ -81,8 +80,8 @@ const PRI = { P0: 0, P1: 1, P2: 2 };
 const filtered = computed(() =>
   tasks.value.filter((t) => {
     const f = filter.value;
-    // 默认只放父任务的卡片，子任务在详情里看
-    if (t.parentId && !f.showSubtasks) return false;
+    // 只放顶层任务的卡片；agent 的步骤（子任务）在父任务详情里看
+    if (t.parentId) return false;
     if (f.agent && t.claimedByAgentId !== f.agent && t.assigneeAgentId !== f.agent) return false;
     if (f.label && !t.labels.includes(f.label)) return false;
     if (f.priority && t.priority !== f.priority) return false;
@@ -162,9 +161,6 @@ const close = () => {
         <el-option label="P2 不急" value="P2" />
       </el-select>
       <el-checkbox v-model="filter.showCancelled" size="small">显示已取消</el-checkbox>
-      <el-checkbox v-model="filter.showSubtasks" size="small" data-test="show-subtasks"
-        >子任务单独显示</el-checkbox
-      >
       <span class="muted small count">共 {{ filtered.length }} 个任务</span>
     </div>
 
