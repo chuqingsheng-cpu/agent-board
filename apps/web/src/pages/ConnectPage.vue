@@ -4,7 +4,7 @@ import { onMounted, onUnmounted } from 'vue';
 import AgentChip from '@/components/AgentChip.vue';
 import AppLayout from '@/components/AppLayout.vue';
 import SnippetTabs from '@/components/SnippetTabs.vue';
-import { AGENTS_MD } from '@/connect';
+import { AGENTS_MD, RULE_FILES } from '@/connect';
 import { relTime } from '@/status';
 import { agents, loadAgents, onBoardEvent } from '@/store';
 
@@ -27,14 +27,34 @@ async function copyRules() {
         <SnippetTabs />
         <p class="small muted">
           令牌在
-          <router-link to="/agents">Agents 页</router-link> 生成，生成时弹窗里的配置已经填好令牌。
-          Claude Code 和 Cursor 直接连远程地址；Codex 这类只支持 stdio 的用
-          <code>npx agent-board-mcp</code>， 它会读当前目录的 git remote 自动认项目。
+          <router-link to="/agents">Agents 页</router-link>
+          生成，生成时弹窗里的配置已经填好令牌。每个工具在本机配一次，所有仓库都能用；桌面版和命令行版共用同一份配置。
+          几个 agent 可以同时接同一个项目，各用各的令牌。
         </p>
       </section>
 
       <section class="ab-card">
-        <h4>第 2 步 · 放进仓库的 AGENTS.md（Claude Code 用 CLAUDE.md）</h4>
+        <h4>第 2 步 · 把使用规矩写进规则文件</h4>
+        <p class="small muted">
+          agent
+          连上时会自动收到这些规矩；写进规则文件更保险，它每次都能看到。放全局文件就不用每个仓库写一遍。
+        </p>
+        <table class="files" data-test="rule-files">
+          <tr>
+            <th>工具</th>
+            <th>全局（所有仓库）</th>
+            <th>只给一个仓库</th>
+          </tr>
+          <tr v-for="f in RULE_FILES" :key="f.tool">
+            <td>{{ f.tool }}</td>
+            <td>
+              <code>{{ f.global }}</code>
+            </td>
+            <td>
+              <code>{{ f.repo }}</code>
+            </td>
+          </tr>
+        </table>
         <pre class="rules" data-test="agents-md">{{ AGENTS_MD }}</pre>
         <el-button size="small" @click="copyRules">复制全文</el-button>
       </section>
@@ -78,6 +98,22 @@ h4 {
   padding: 8px 10px;
   white-space: pre-wrap;
   margin: 0 0 8px;
+}
+.files {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin: 0 0 10px;
+}
+.files th,
+.files td {
+  text-align: left;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--ab-line2);
+}
+.files th {
+  color: var(--ab-muted);
+  font-weight: 600;
 }
 .row {
   display: flex;

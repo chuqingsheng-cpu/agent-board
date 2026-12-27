@@ -1,21 +1,43 @@
 /** 给 agent 用的配置片段。令牌弹窗（S8）和接入说明页（S9）共用。 */
 
-export const SNIPPET_TABS = ['Claude Code', 'Codex', 'Cursor', '命令行', 'HTTP'] as const;
+export const SNIPPET_TABS = [
+  'Claude Code',
+  'Codex',
+  'Antigravity',
+  'Cursor',
+  '命令行',
+  'HTTP',
+] as const;
 export type SnippetTab = (typeof SNIPPET_TABS)[number];
 
+/**
+ * 给 agent 用的配置：都连远程地址，在本机配一次，所有仓库都能用。
+ * 桌面版和命令行版共用同一份配置（Claude Code、Codex 都是）。
+ */
 export function snippet(tab: SnippetTab, base: string, token = '<令牌>'): string {
   switch (tab) {
     case 'Claude Code':
-      return `claude mcp add --transport http agent-board ${base}/mcp \\
+      return `# 桌面版和命令行共用；--scope user 表示所有仓库都能用
+claude mcp add --scope user --transport http agent-board ${base}/mcp \\
   --header "Authorization: Bearer ${token}"`;
     case 'Codex':
-      return `# ~/.codex/config.toml
+      return `# 加到 ~/.codex/config.toml（Codex 桌面版、命令行、IDE 插件共用）
 [mcp_servers.agent-board]
-command = "npx"
-args = ["-y", "agent-board-mcp"]
-env = { BOARD_URL = "${base}", BOARD_TOKEN = "${token}" }`;
+url = "${base}/mcp"
+http_headers = { "Authorization" = "Bearer ${token}" }`;
+    case 'Antigravity':
+      return `// 加到 ~/.gemini/config/mcp_config.json 的 mcpServers 里
+// 也可以在 Plugins → Add MCP Server → Custom 里填地址，再加一个 Authorization 头
+{
+  "mcpServers": {
+    "agent-board": {
+      "serverUrl": "${base}/mcp",
+      "headers": { "Authorization": "Bearer ${token}" }
+    }
+  }
+}`;
     case 'Cursor':
-      return `// .cursor/mcp.json
+      return `// ~/.cursor/mcp.json（所有项目都能用）
 {
   "mcpServers": {
     "agent-board": {
@@ -37,6 +59,18 @@ board done T-0042 --summary "..." --pr https://github.com/...`;
   "${base}/api/agent/tasks?repo_url=$(git remote get-url origin)"`;
   }
 }
+
+/** 每个工具放规矩的地方：全局文件（所有仓库都生效），或仓库里的文件。 */
+export const RULE_FILES: { tool: string; global: string; repo: string }[] = [
+  {
+    tool: 'Claude Code',
+    global: '~/.claude/CLAUDE.md',
+    repo: 'CLAUDE.md（可以只写一行 @AGENTS.md）',
+  },
+  { tool: 'Codex', global: '~/.codex/AGENTS.md', repo: 'AGENTS.md' },
+  { tool: 'Antigravity', global: '~/.gemini/AGENTS.md', repo: 'AGENTS.md' },
+  { tool: 'Cursor', global: 'Settings → Rules → User Rules', repo: 'AGENTS.md' },
+];
 
 /** 放进仓库 AGENTS.md / CLAUDE.md 的使用规矩。 */
 export const AGENTS_MD = `## 任务公告板（必须遵守）
