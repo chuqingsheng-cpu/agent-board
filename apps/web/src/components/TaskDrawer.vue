@@ -54,6 +54,9 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKey, true);
 });
 
+/** 已完成 / 已取消的任务，步骤清单默认收起（设计稿 confirm-attach 第 5 节）。 */
+const stepsOpen = ref(false);
+
 async function load() {
   if (!props.taskId) return;
   loading.value = !task.value || task.value.id !== props.taskId;
@@ -82,6 +85,7 @@ watch(
     if (id) {
       reply.value = '';
       expandedProgress.value = false;
+      stepsOpen.value = false;
       void load();
     } else task.value = null;
   },
@@ -140,6 +144,13 @@ const openSubs = computed(() =>
   subtasks.value.filter((x) => ['review', 'ready', 'in_progress', 'blocked'].includes(x.status)),
 );
 const liveSubs = computed(() => subtasks.value.filter((x) => x.status !== 'cancelled'));
+const stepsFolded = computed(
+  () =>
+    !!task.value &&
+    ['done', 'cancelled'].includes(task.value.status) &&
+    subtasks.value.length > 0 &&
+    !stepsOpen.value,
+);
 const doneSubs = computed(() => subtasks.value.filter((x) => x.status === 'done').length);
 /** 父任务（不是子任务）、没完结的，才显示子任务块。 */
 const showSubs = computed(
@@ -525,7 +536,15 @@ const acceptanceLines = computed(() =>
                   ><b :style="{ width: (doneSubs / liveSubs.length) * 100 + '%' }" /></span
                 >{{ doneSubs }} / {{ liveSubs.length }} 完成</span
               >
+              <a
+                v-if="['done', 'cancelled'].includes(task.status) && subtasks.length"
+                class="fold small"
+                data-test="d-steps-fold"
+                @click="stepsOpen = !stepsOpen"
+                >{{ stepsOpen ? '收起' : '展开' }}</a
+              >
               <el-radio-group
+                v-if="!stepsFolded"
                 :model-value="subtaskMode"
                 size="small"
                 class="mode"
@@ -537,7 +556,12 @@ const acceptanceLines = computed(() =>
                 }}</el-radio-button>
               </el-radio-group>
             </h5>
-            <div v-if="subtasks.length" class="sub">
+            <div v-if="stepsFolded" class="small muted" data-test="d-steps-folded">
+              {{ liveSubs.length }} 个步骤，{{
+                doneSubs === liveSubs.length ? '全部完成' : `完成 ${doneSubs} 个`
+              }}
+            </div>
+            <div v-else-if="subtasks.length" class="sub">
               <div
                 v-for="x in subtasks"
                 :key="x.id"
@@ -688,6 +712,12 @@ const acceptanceLines = computed(() =>
 </style>
 
 <style scoped>
+.subh .fold {
+  font-weight: 400;
+  color: var(--ab-brand);
+  cursor: pointer;
+  margin-left: 4px;
+}
 .d {
   display: flex;
   flex-direction: column;
