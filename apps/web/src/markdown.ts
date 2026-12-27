@@ -6,6 +6,9 @@ import MarkdownIt from 'markdown-it';
  */
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
 
+// 只把写了 http(s):// 的当链接；report.md 这种文件名不会被当成网址（.md 是个国家域名）
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
+
 md.validateLink = (url) => /^(https?:|mailto:|#)/i.test(url.trim());
 
 const defaultLink =

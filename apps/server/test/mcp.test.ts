@@ -218,6 +218,17 @@ describe.skipIf(!existsSync(stdioBin))('本地 stdio 版（npx agent-board-mcp�
       );
       expect(saved).toContain('已存到');
       expect([...readFileSync(join(dir, 'out/copy.bin'))]).toEqual([0, 1, 2, 250]);
+
+      // 交报告时带上生成的文件：先传成附件，文件名进 links
+      writeFileSync(join(dir, 'report.md'), '# 报告');
+      const done = text(
+        await c.callTool({
+          name: 'complete_task',
+          arguments: { task: t, summary: '好了', files: ['report.md'] },
+        }),
+      );
+      expect(done).toContain('已传成附件：report.md');
+      expect((await store.get(t))!.report).toMatchObject({ links: ['report.md'] });
       await c.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

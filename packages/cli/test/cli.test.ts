@@ -147,7 +147,7 @@ describe('board', () => {
       followups: ['补文档'],
       acceptanceResults: undefined,
     });
-    expect(r.out).toContain('后续任务已提交审核：T-0043');
+    expect(r.out).toContain('后续任务已建成，可领取：T-0043');
   });
 
   it('sub 拆子任务；done 用 --pass / --fail 写逐条验收结果', async () => {
@@ -246,6 +246,12 @@ describe('board', () => {
     expect(a.out).toBe('已挂上 日志.txt');
     const r = await run(['attachment', 'T-0042', '设计.md']);
     expect(r.out).toContain('正文');
+    const d = await run(['done', 'T-0042', '--summary', '好了', '--file', f]);
+    expect(d.api.attach).toHaveBeenCalled();
+    expect(d.api.complete).toHaveBeenCalledWith(
+      'T-0042',
+      expect.objectContaining({ links: ['日志.txt'] }),
+    );
   });
 
   it('缺参数时提示用法，退出码 2', async () => {

@@ -161,7 +161,7 @@ const reported = task({
     summary: '加了**水印**',
     details:
       '#### 服务端\n- 新增 `watermark.ts`\n- <script>alert(1)</script>\n\n```\nGET /s/1\n```',
-    links: ['https://github.com/me/workflow/pull/52'],
+    links: ['https://github.com/me/workflow/pull/52', '需求.md', 'D:\\out\\报告.docx', 'PR #49'],
   },
 });
 const atts: AttachmentDto[] = [
@@ -529,6 +529,22 @@ describe('附件和长文字', () => {
     expect(up.body).toBeInstanceOf(Blob);
     expect((up.body as Blob).size).toBe(new TextEncoder().encode('客户的 12 条意见……').length);
     expect((up.body as Blob).type).toBe('text/markdown');
+  });
+
+  it('报告里的文件：对上附件的能下载；只在 agent 电脑上的写明，不做成链接', async () => {
+    await mountBoard(`/p/p1?task=${reported.id}`);
+    const rows = [...document.querySelectorAll('[data-test="d-link"]')];
+    expect(rows).toHaveLength(4);
+    expect(rows[0].querySelector('a')!.getAttribute('href')).toBe(
+      'https://github.com/me/workflow/pull/52',
+    );
+    expect(rows[1].querySelector('a')!.getAttribute('href')).toBe(
+      '/api/admin/attachments/att-md?download=1',
+    );
+    expect(rows[2].querySelector('a')).toBeNull();
+    expect(rows[2].textContent).toContain('只在 agent 电脑上，没传上来');
+    expect(rows[3].querySelector('a')).toBeNull();
+    expect(rows[3].textContent).not.toContain('没传上来');
   });
 
   it('说明超过 30 行默认折起', async () => {

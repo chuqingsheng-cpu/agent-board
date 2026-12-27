@@ -95,16 +95,20 @@ export class AgentService {
     const b = CompleteBody.parse(body);
     const cur = await this.visibleTask(a, ref);
     const t = await this.store.act(cur.id, agentActor(a.id), 'complete', { report: b });
-    // 建议的后续任务自动变成待审核的提议
+    // 建议的后续任务直接建成可领取的任务（不用你审）
     const proposed = [];
     for (const title of b.followups ?? []) {
       proposed.push(
-        await this.store.proposeByAgent(a.id, {
-          projectId: t.project_id,
-          originId: t.id,
-          title,
-          descriptionMd: `来自 ${taskDto(t).code} 的完成报告。`,
-        }),
+        await this.store.proposeByAgent(
+          a.id,
+          {
+            projectId: t.project_id,
+            originId: t.id,
+            title,
+            descriptionMd: `来自 ${taskDto(t).code} 的完成报告。`,
+          },
+          { followup: true },
+        ),
       );
     }
     return { task: taskDto(t), proposed: proposed.map(taskDto) };
