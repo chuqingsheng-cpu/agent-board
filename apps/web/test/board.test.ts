@@ -151,8 +151,21 @@ const subs: TaskDto[] = [
     progressPct: 30,
   }),
 ];
+const reported = task({
+  status: 'done',
+  claimedByAgentId: 'a1',
+  doneAt: iso(0),
+  title: '加水印',
+  report: {
+    summary: '加了**水印**',
+    details:
+      '#### 服务端\n- 新增 `watermark.ts`\n- <script>alert(1)</script>\n\n```\nGET /s/1\n```',
+    links: ['https://github.com/me/workflow/pull/52'],
+  },
+});
 const tasks: TaskDto[] = [
   big,
+  reported,
   ...subs,
   task({ status: 'draft' }),
   task({ status: 'review', createdBy: { type: 'agent', agentId: 'a1' } }),
@@ -160,7 +173,7 @@ const tasks: TaskDto[] = [
   task({ status: 'ready', priority: 'P0', title: '紧急的', assigneeAgentId: 'a2' }),
   doing,
   blocked,
-  ...Array.from({ length: 12 }, (_, i) =>
+  ...Array.from({ length: 11 }, (_, i) =>
     task({
       status: 'done',
       claimedByAgentId: 'a1',
@@ -235,6 +248,8 @@ function fakeFetch(url: string, init?: RequestInit) {
   if (url.startsWith('/api/admin/tasks?project=')) return json({ tasks });
   if (url === `/api/admin/tasks/${blocked.id}` && (init?.method ?? 'GET') === 'GET')
     return json({ task: blocked, events });
+  if (url === `/api/admin/tasks/${reported.id}` && (init?.method ?? 'GET') === 'GET')
+    return json({ task: reported, events: [], subtasks: [], subtaskMode: 'review' });
   if (url === `/api/admin/tasks/${big.id}` && (init?.method ?? 'GET') === 'GET')
     return json({ task: big, events: [], subtasks: subs, subtaskMode: 'review' });
   if (url.includes('/actions/')) return json({ task: { ...blocked, status: 'ready' } });
@@ -394,5 +409,34 @@ describe('新建任务', () => {
       'Claude Code',
       'Codex 云端',
     ]);
+  });
+});
+
+describe('任务详情弹窗', () => {
+  afterEach(() => localStorage.removeItem('ab.detailFullscreen'));
+
+  it('完成报告按 Markdown 显示，HTML 不执行，链接新标签页打开', async () => {
+    await mountBoard(`/p/p1?task=${reported.id}`);
+    const rep = document.querySelector('[data-test="d-report"]')!;
+    expect(rep.querySelector('strong')!.textContent).toBe('水印');
+    expect(rep.querySelector('h4')!.textContent).toBe('服务端');
+    expect(rep.querySelector('li code')!.textContent).toBe('watermark.ts');
+    expect(rep.querySelector('pre code')!.textContent).toContain('GET /s/1');
+    expect(rep.querySelector('script')).toBeNull();
+    expect(rep.textContent).toContain('<script>alert(1)</script>');
+    const a = rep.querySelector('a')!;
+    expect(a.getAttribute('href')).toBe('https://github.com/me/workflow/pull/52');
+    expect(a.getAttribute('target')).toBe('_blank');
+  });
+
+  it('能放全屏，并记住', async () => {
+    await mountBoard(`/p/p1?task=${reported.id}`);
+    const btn = document.querySelector('[data-test="d-full"]') as HTMLButtonElement;
+    expect(btn.textContent).toContain('全屏');
+    btn.click();
+    await flushPromises();
+    expect(localStorage.getItem('ab.detailFullscreen')).toBe('1');
+    expect(document.querySelector('.ab-detail.is-full')).not.toBeNull();
+    expect(document.querySelector('[data-test="d-full"]')!.textContent).toContain('退出全屏');
   });
 });

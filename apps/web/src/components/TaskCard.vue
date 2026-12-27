@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { mdPlain } from '@/markdown';
 import type { TaskDto } from '@/api/types';
 import { leaseLeftMin, relTime } from '@/status';
 import { agentName } from '@/store';
@@ -54,7 +55,7 @@ defineEmits<{ open: [] }>();
       <template v-else>你 · {{ relTime(task.updatedAt) }}</template>
     </div>
     <div v-if="task.status === 'in_progress'">
-      <div class="p">{{ task.lastProgress ?? '刚领取' }}</div>
+      <div class="p">{{ mdPlain(task.lastProgress) || '刚领取' }}</div>
       <div class="ab-bar" style="margin-top: 5px">
         <b
           :style="{ width: (task.progressPct ?? 0) + '%', background: 'var(--ab-s-in_progress)' }"
@@ -64,7 +65,9 @@ defineEmits<{ open: [] }>();
     <div v-else-if="task.status === 'blocked' && task.block" class="p need">
       需要你：{{ task.block.need }}
     </div>
-    <div v-else-if="task.status === 'done' && task.report" class="p">{{ task.report.summary }}</div>
+    <div v-else-if="task.status === 'done' && task.report" class="p">
+      {{ mdPlain(task.report.summary) }}
+    </div>
     <div v-if="task.subtasks?.total" class="m subs" data-test="subtask-count">
       <span class="mini"
         ><b :style="{ width: (task.subtasks.done / task.subtasks.total) * 100 + '%' }"
