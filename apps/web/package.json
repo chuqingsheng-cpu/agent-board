@@ -11,10 +11,12 @@
   },
   "dependencies": {
     "element-plus": "~2.14.10",
+    "markdown-it": "^14.4.1",
     "vue": "^3.5.48",
     "vue-router": "^4.6.5"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@vitejs/plugin-vue": "^5.2.4",
     "@vue/test-utils": "^2.6.0",
     "jsdom": "^25.0.1",

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { SUBTASK_MODE_LABELS, SUBTASK_MODES, type SubtaskMode, type TaskStatus } from '@ab/shared';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api, ApiError } from '@/api/http';
 import type { EventDto, TaskDto } from '@/api/types';
 import { leaseLeftMin, relTime, STATUS_LABELS, statusColor } from '@/status';
 import { agentName, agents, loadAgents, onBoardEvent, projectList } from '@/store';
 import AgentChip from './AgentChip.vue';
+import MdView from './MdView.vue';
 import TaskForm from './TaskForm.vue';
 
 /**
@@ -24,6 +25,33 @@ const loading = ref(false);
 const editing = ref(false);
 const reply = ref('');
 const expandedProgress = ref(false);
+
+/**
+ * 详情是居中弹窗，可以放全屏（设计稿 detail-dialog-design）。全屏记在这个浏览器里；
+ * 手机上弹窗本来就占满屏幕，不给全屏按钮。全屏时按 Esc 先退出全屏，再按一次才关。
+ */
+const FULL_KEY = 'ab.detailFullscreen';
+const full = ref(localStorage.getItem(FULL_KEY) === '1');
+const narrow = ref(window.innerWidth < 700);
+function toggleFull() {
+  full.value = !full.value;
+  localStorage.setItem(FULL_KEY, full.value ? '1' : '0');
+}
+const onResize = () => (narrow.value = window.innerWidth < 700);
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.taskId && full.value && !narrow.value && !editing.value) {
+    e.stopPropagation();
+    toggleFull();
+  }
+}
+onMounted(() => {
+  window.addEventListener('resize', onResize);
+  window.addEventListener('keydown', onKey, true);
+});
+onUnmounted(() => {
+  window.removeEventListener('resize', onResize);
+  window.removeEventListener('keydown', onKey, true);
+});
 
 async function load() {
   if (!props.taskId) return;
@@ -328,10 +356,15 @@ const acceptanceLines = computed(() =>
 </script>
 
 <template>
-  <el-drawer
+  <el-dialog
     :model-value="!!taskId"
-    :size="'min(470px, 100vw)'"
-    :with-header="false"
+    :fullscreen="full || narrow"
+    :show-close="false"
+    :close-on-press-escape="!(full && !narrow)"
+    width="min(820px, 96vw)"
+    top="4vh"
+    class="ab-detail"
+    :class="{ 'is-full': full || narrow }"
     append-to-body
     @close="emit('close')"
   >
@@ -344,7 +377,18 @@ const acceptanceLines = computed(() =>
           <el-tag v-for="l in task.labels" :key="l" size="small" type="info" class="lab">{{
             l
           }}</el-tag>
-          <el-button class="x" text size="small" @click="emit('close')">关闭</el-button>
+          <span class="hb">
+            <el-button
+              v-if="!narrow"
+              text
+              size="small"
+              data-test="d-full"
+              :title="full ? '退出全屏（Esc）' : '全屏'"
+              @click="toggleFull"
+              >{{ full ? '⤡ 退出全屏' : '⤢ 全屏' }}</el-button
+            >
+            <el-button text size="small" data-test="d-close" @click="emit('close')">✕</el-button>
+          </span>
         </div>
         <div v-if="task.parentId" class="small muted">
           <a class="link" data-test="d-parent" @click="emit('open', task.parentId)"
@@ -367,201 +411,205 @@ const acceptanceLines = computed(() =>
         <span v-if="duration" class="small muted"> · 用时 {{ duration }}</span>
       </div>
 
-      <div class="db">
-        <!-- 进行中：进度和租约 -->
-        <div v-if="task.status === 'in_progress'" class="blk">
-          <h5>进度</h5>
-          <div>{{ task.lastProgress ?? '刚领取，还没报进度' }}</div>
-          <div class="ab-bar" style="margin: 6px 0 4px">
-            <b
-              :style="{
-                width: (task.progressPct ?? 0) + '%',
-                background: 'var(--ab-s-in_progress)',
-              }"
-            />
-          </div>
-          <div v-if="task.paused" class="small muted" data-test="d-paused">
-            {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} ·
-            在等子任务（等你分配或别的 agent 在做），租约暂停，不会被收回
-          </div>
-          <div
-            v-else
-            class="small"
-            :class="leaseLeftMin(task.leaseExpiresAt) < 10 ? 'warn' : 'muted'"
-          >
-            {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} · 租约剩
-            {{ leaseLeftMin(task.leaseExpiresAt) }} 分钟（{{ fmt(task.leaseExpiresAt!) }} 到期）
-          </div>
-        </div>
-
-        <!-- 子任务清单（设计稿第 2 节） -->
-        <div v-if="showSubs" class="blk" data-test="d-subtasks">
-          <h5 class="subh">
-            子任务
-            <span v-if="liveSubs.length" class="cnt"
-              ><span class="mini"
-                ><b :style="{ width: (doneSubs / liveSubs.length) * 100 + '%' }" /></span
-              >{{ doneSubs }} / {{ liveSubs.length }} 完成</span
-            >
-            <el-radio-group
-              :model-value="subtaskMode"
-              size="small"
-              class="mode"
-              data-test="d-mode"
-              @change="(m: string | number | boolean | undefined) => setMode(m as SubtaskMode)"
-            >
-              <el-radio-button v-for="m in SUBTASK_MODES" :key="m" :value="m">{{
-                SUBTASK_MODE_LABELS[m]
-              }}</el-radio-button>
-            </el-radio-group>
-          </h5>
-          <div v-if="subtasks.length" class="sub">
+      <div class="db" :class="{ two: full && !narrow }">
+        <div class="colL">
+          <!-- 进行中：进度和租约 -->
+          <div v-if="task.status === 'in_progress'" class="blk o1">
+            <h5>进度</h5>
+            <MdView :text="task.lastProgress ?? '刚领取，还没报进度'" />
+            <div class="ab-bar" style="margin: 6px 0 4px">
+              <b
+                :style="{
+                  width: (task.progressPct ?? 0) + '%',
+                  background: 'var(--ab-s-in_progress)',
+                }"
+              />
+            </div>
+            <div v-if="task.paused" class="small muted" data-test="d-paused">
+              {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} ·
+              在等子任务（等你分配或别的 agent 在做），租约暂停，不会被收回
+            </div>
             <div
-              v-for="x in subtasks"
-              :key="x.id"
-              class="sr"
-              :class="{ off: x.status === 'cancelled' }"
-              data-test="d-sub"
-              @click="emit('open', x.id)"
-            >
-              <span class="code">{{ x.code }}</span>
-              <span class="tt"
-                >{{ x.title }}<span class="small muted line">{{ subLine(x) }}</span></span
-              >
-              <span class="st" :style="{ background: statusColor(x.status) }">{{
-                x.status === 'review' ? '等你分配' : STATUS_LABELS[x.status]
-              }}</span>
-            </div>
-          </div>
-          <div v-else class="small muted">
-            {{
-              subtaskMode === 'off'
-                ? '这个任务不允许 agent 拆子任务。'
-                : '还没有子任务。agent 领了以后可以自己拆。'
-            }}
-          </div>
-          <div v-if="!['done', 'cancelled'].includes(task.status)" class="subf">
-            <el-button size="small" data-test="d-add-sub" @click="adding = !adding"
-              >＋ 我也加一个子任务</el-button
-            >
-            <span class="small muted">{{ subAuthors }}</span>
-          </div>
-          <div v-if="adding" class="addf">
-            <el-input v-model="newSub.title" size="small" placeholder="标题" maxlength="200" />
-            <el-input
-              v-model="newSub.requirements"
-              type="textarea"
-              :rows="2"
-              placeholder="要求：要做什么、做到什么程度"
-            />
-            <el-input
-              v-model="newSub.acceptance"
-              type="textarea"
-              :rows="2"
-              placeholder="验收标准，每行一条"
-            />
-            <el-select
-              v-model="newSub.assigneeAgentId"
-              size="small"
-              clearable
-              placeholder="谁空谁领"
-            >
-              <el-option v-for="a in assignable" :key="a.id" :label="a.name" :value="a.id" />
-            </el-select>
-            <div><el-button size="small" type="primary" @click="addSub">加上</el-button></div>
-          </div>
-        </div>
-
-        <!-- 受阻：卡在哪、需要你做 + 回复框 -->
-        <template v-if="task.status === 'blocked' && task.block">
-          <div class="blk box-b">
-            <div class="bh">卡在哪</div>
-            <div>{{ task.block.reason }}</div>
-            <div class="bh" style="margin-top: 8px">需要你做</div>
-            <div>{{ task.block.need }}</div>
-          </div>
-          <div class="blk">
-            <h5>回复 agent（可选，恢复时一起带给它）</h5>
-            <el-input
-              v-model="reply"
-              type="textarea"
-              :rows="2"
-              placeholder="例如：路由已加好，域名是 s.xxx.com"
-            />
-          </div>
-        </template>
-
-        <!-- 已完成：完成报告 -->
-        <dl v-if="task.report" class="blk box-d" data-test="d-report">
-          <dt>摘要</dt>
-          <dd>{{ task.report.summary }}</dd>
-          <template v-if="task.report.details"
-            ><dt>做了什么</dt>
-            <dd class="pre">{{ task.report.details }}</dd></template
-          >
-          <template v-if="task.report.links?.length"
-            ><dt>PR / 文件</dt>
-            <dd>{{ task.report.links.join(' · ') }}</dd></template
-          >
-          <template v-if="task.report.tests"
-            ><dt>测试</dt>
-            <dd>{{ task.report.tests }}</dd></template
-          >
-          <template v-if="results.length">
-            <dt>验收结果</dt>
-            <dd>
-              <div v-for="(r, i) in results" :key="i" :class="r.pass ? '' : 'fail'">
-                {{ r.pass ? '☑' : '☒' }} {{ r.item
-                }}<template v-if="r.note">（{{ r.note }}）</template>
-              </div>
-            </dd>
-          </template>
-          <template v-if="task.report.followups?.length">
-            <dt>遗留 / 建议后续</dt>
-            <dd>{{ task.report.followups.join('；') }}（已提议为新任务，在审核队列）</dd>
-          </template>
-        </dl>
-
-        <div class="blk">
-          <h5>说明</h5>
-          <div class="md">{{ task.description || '（没写说明）' }}</div>
-        </div>
-        <div v-if="acceptanceLines.length && !results.length" class="blk">
-          <h5>验收标准</h5>
-          <div class="md">
-            <div v-for="(l, i) in acceptanceLines" :key="i">
-              {{ task.status === 'done' ? '☑' : '☐' }} {{ l }}
-            </div>
-          </div>
-        </div>
-
-        <div class="blk">
-          <h5>
-            时间线
-            <a
-              v-if="events.some((e) => e.type === 'progress')"
+              v-else
               class="small"
-              @click="expandedProgress = !expandedProgress"
+              :class="leaseLeftMin(task.leaseExpiresAt) < 10 ? 'warn' : 'muted'"
             >
-              {{ expandedProgress ? '合并进度' : '展开全部进度' }}
-            </a>
-          </h5>
-          <ul class="tl" data-test="d-timeline">
-            <li v-for="e in timeline" :key="e.id" :class="e.actor.type">
-              <b>{{ actorLabel(e) }}</b>
-              {{ e.type === 'progress' && e.count ? `报进度 ×${e.count}` : e.message }}
-              <span v-if="e.from && e.to && e.from !== e.to" class="muted"
-                >（{{ STATUS_LABELS[e.from] }} → {{ STATUS_LABELS[e.to] }}）</span
-              >
-              <div class="tm">
-                {{
-                  e.span
-                    ? `${fmt(e.span[0])} – ${fmt(e.span[1])}`
-                    : `${fmt(e.at)} · ${relTime(e.at)}`
-                }}
+              {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} · 租约剩
+              {{ leaseLeftMin(task.leaseExpiresAt) }} 分钟（{{ fmt(task.leaseExpiresAt!) }} 到期）
+            </div>
+          </div>
+
+          <!-- 受阻：卡在哪、需要你做 + 回复框 -->
+          <template v-if="task.status === 'blocked' && task.block">
+            <div class="blk box-b o3">
+              <div class="bh">卡在哪</div>
+              <MdView :text="task.block.reason" />
+              <div class="bh" style="margin-top: 8px">需要你做</div>
+              <MdView :text="task.block.need" />
+            </div>
+            <div class="blk o3">
+              <h5>回复 agent（可选，恢复时一起带给它）</h5>
+              <el-input
+                v-model="reply"
+                type="textarea"
+                :rows="2"
+                placeholder="例如：路由已加好，域名是 s.xxx.com"
+              />
+            </div>
+          </template>
+
+          <!-- 已完成：完成报告 -->
+          <dl v-if="task.report" class="blk box-d o4" data-test="d-report">
+            <dt>摘要</dt>
+            <dd><MdView :text="task.report.summary" /></dd>
+            <template v-if="task.report.details"
+              ><dt>做了什么</dt>
+              <dd><MdView :text="task.report.details" /></dd
+            ></template>
+            <template v-if="task.report.links?.length"
+              ><dt>PR / 文件</dt>
+              <dd><MdView :text="task.report.links.map((l) => `- ${l}`).join('\n')" /></dd
+            ></template>
+            <template v-if="task.report.tests"
+              ><dt>测试</dt>
+              <dd><MdView :text="task.report.tests" /></dd
+            ></template>
+            <template v-if="results.length">
+              <dt>验收结果</dt>
+              <dd>
+                <div v-for="(r, i) in results" :key="i" :class="r.pass ? '' : 'fail'">
+                  {{ r.pass ? '☑' : '☒' }} {{ r.item }}
+                  <MdView v-if="r.note" :text="r.note" compact class="note" />
+                </div>
+              </dd>
+            </template>
+            <template v-if="task.report.followups?.length">
+              <dt>遗留 / 建议后续</dt>
+              <dd>{{ task.report.followups.join('；') }}（已提议为新任务，在审核队列）</dd>
+            </template>
+          </dl>
+
+          <div class="blk o5">
+            <h5>说明</h5>
+            <div class="md"><MdView :text="task.description || '（没写说明）'" /></div>
+          </div>
+          <div v-if="acceptanceLines.length && !results.length" class="blk o6">
+            <h5>验收标准</h5>
+            <div class="md">
+              <div v-for="(l, i) in acceptanceLines" :key="i">
+                {{ task.status === 'done' ? '☑' : '☐' }} {{ l }}
               </div>
-            </li>
-          </ul>
+            </div>
+          </div>
+        </div>
+        <div class="colR">
+          <!-- 子任务清单（设计稿第 2 节） -->
+          <div v-if="showSubs" class="blk o2" data-test="d-subtasks">
+            <h5 class="subh">
+              子任务
+              <span v-if="liveSubs.length" class="cnt"
+                ><span class="mini"
+                  ><b :style="{ width: (doneSubs / liveSubs.length) * 100 + '%' }" /></span
+                >{{ doneSubs }} / {{ liveSubs.length }} 完成</span
+              >
+              <el-radio-group
+                :model-value="subtaskMode"
+                size="small"
+                class="mode"
+                data-test="d-mode"
+                @change="(m: string | number | boolean | undefined) => setMode(m as SubtaskMode)"
+              >
+                <el-radio-button v-for="m in SUBTASK_MODES" :key="m" :value="m">{{
+                  SUBTASK_MODE_LABELS[m]
+                }}</el-radio-button>
+              </el-radio-group>
+            </h5>
+            <div v-if="subtasks.length" class="sub">
+              <div
+                v-for="x in subtasks"
+                :key="x.id"
+                class="sr"
+                :class="{ off: x.status === 'cancelled' }"
+                data-test="d-sub"
+                @click="emit('open', x.id)"
+              >
+                <span class="code">{{ x.code }}</span>
+                <span class="tt"
+                  >{{ x.title }}<span class="small muted line">{{ subLine(x) }}</span></span
+                >
+                <span class="st" :style="{ background: statusColor(x.status) }">{{
+                  x.status === 'review' ? '等你分配' : STATUS_LABELS[x.status]
+                }}</span>
+              </div>
+            </div>
+            <div v-else class="small muted">
+              {{
+                subtaskMode === 'off'
+                  ? '这个任务不允许 agent 拆子任务。'
+                  : '还没有子任务。agent 领了以后可以自己拆。'
+              }}
+            </div>
+            <div v-if="!['done', 'cancelled'].includes(task.status)" class="subf">
+              <el-button size="small" data-test="d-add-sub" @click="adding = !adding"
+                >＋ 我也加一个子任务</el-button
+              >
+              <span class="small muted">{{ subAuthors }}</span>
+            </div>
+            <div v-if="adding" class="addf">
+              <el-input v-model="newSub.title" size="small" placeholder="标题" maxlength="200" />
+              <el-input
+                v-model="newSub.requirements"
+                type="textarea"
+                :rows="2"
+                placeholder="要求：要做什么、做到什么程度"
+              />
+              <el-input
+                v-model="newSub.acceptance"
+                type="textarea"
+                :rows="2"
+                placeholder="验收标准，每行一条"
+              />
+              <el-select
+                v-model="newSub.assigneeAgentId"
+                size="small"
+                clearable
+                placeholder="谁空谁领"
+              >
+                <el-option v-for="a in assignable" :key="a.id" :label="a.name" :value="a.id" />
+              </el-select>
+              <div><el-button size="small" type="primary" @click="addSub">加上</el-button></div>
+            </div>
+          </div>
+
+          <div class="blk o7">
+            <h5>
+              时间线
+              <a
+                v-if="events.some((e) => e.type === 'progress')"
+                class="small"
+                @click="expandedProgress = !expandedProgress"
+              >
+                {{ expandedProgress ? '合并进度' : '展开全部进度' }}
+              </a>
+            </h5>
+            <ul class="tl" data-test="d-timeline">
+              <li v-for="e in timeline" :key="e.id" :class="e.actor.type">
+                <b>{{ actorLabel(e) }}</b>
+                <template v-if="e.type === 'progress' && e.count">报进度 ×{{ e.count }}</template>
+                <MdView v-else :text="e.message" compact />
+                <span v-if="e.from && e.to && e.from !== e.to" class="muted"
+                  >（{{ STATUS_LABELS[e.from] }} → {{ STATUS_LABELS[e.to] }}）</span
+                >
+                <div class="tm">
+                  {{
+                    e.span
+                      ? `${fmt(e.span[0])} – ${fmt(e.span[1])}`
+                      : `${fmt(e.at)} · ${relTime(e.at)}`
+                  }}
+                </div>
+              </li>
+            </ul>
+          </div>
         </div>
       </div>
 
@@ -609,22 +657,43 @@ const acceptanceLines = computed(() =>
         }
       "
     />
-  </el-drawer>
+  </el-dialog>
 </template>
+
+<style>
+/* el-dialog 挂在 body 上，scoped 管不到，只去掉它自带的内边距 */
+.ab-detail .el-dialog__header {
+  display: none;
+}
+.ab-detail .el-dialog__body {
+  padding: 0;
+}
+.ab-detail.el-dialog {
+  padding: 0;
+  overflow: hidden;
+}
+</style>
 
 <style scoped>
 .d {
   display: flex;
   flex-direction: column;
+  max-height: 88vh;
+}
+.is-full .d {
   height: 100%;
-  margin: -20px;
+  max-height: none;
+}
+.hb {
+  float: right;
+  margin-top: -4px;
+}
+.hb .el-button + .el-button {
+  margin-left: 2px;
 }
 .dh {
   padding: 14px 18px 10px;
   border-bottom: 1px solid var(--ab-line2);
-}
-.x {
-  float: right;
 }
 .lab {
   margin-left: 4px;
@@ -649,6 +718,62 @@ const acceptanceLines = computed(() =>
   padding: 14px 18px;
   overflow: auto;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+/* 一栏时两组拆开，按原来的先后排；全屏两栏：左边报告和说明，右边子任务和时间线 */
+.db .colL,
+.db .colR {
+  display: contents;
+}
+.o1 {
+  order: 1;
+}
+.o2 {
+  order: 2;
+}
+.o3 {
+  order: 3;
+}
+.o4 {
+  order: 4;
+}
+.o5 {
+  order: 5;
+}
+.o6 {
+  order: 6;
+}
+.o7 {
+  order: 7;
+}
+.db.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 22px;
+  align-items: start;
+}
+.db.two .colL,
+.db.two .colR {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.db.two .colR {
+  border-left: 1px solid var(--ab-line2);
+  padding-left: 20px;
+}
+@media (max-width: 900px) {
+  .db.two {
+    display: flex;
+  }
+  .db.two .colL,
+  .db.two .colR {
+    display: contents;
+  }
+}
+.note {
+  color: var(--ab-sub);
 }
 .df {
   padding: 10px 18px;
@@ -684,7 +809,6 @@ h5 a {
   border-radius: 7px;
   padding: 8px 10px;
   font-size: 13px;
-  white-space: pre-wrap;
   word-break: break-word;
 }
 .box-b {
@@ -837,6 +961,9 @@ h5 a {
 }
 .tl li.system::before {
   border-color: var(--ab-s-review);
+}
+.tl :deep(.ab-md.compact) {
+  margin-left: 4px;
 }
 .tm {
   color: var(--ab-muted);
