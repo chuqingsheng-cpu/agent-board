@@ -20,6 +20,9 @@ const HELP = `board：AI agents 任务公告板的命令行
   claim <任务>                      领取
   progress <任务> <一句话> [--pct 60]      报进度（同时续约 30 分钟）
   done <任务> --summary <结果> [--details <说明>] [--pr <链接>]... [--tests <结果>] [--followup <标题>]...
+       [--pass <验收标准>]... [--fail "<验收标准>|<原因>"]...   子任务要逐条写验收结果
+  sub <父任务> <标题> --req <要求> --acc <验收标准>... [--priority P0|P1|P2]
+                                    在你领着的任务里拆子任务
   block <任务> --reason <卡在哪> --need <需要人做什么>
   release <任务> [--reason <原因>]   放弃，回到可领取
   propose <标题> [--description ..] [--acceptance ..] [--priority P0|P1|P2] [--label ..]... [--parent <任务>]
@@ -58,6 +61,10 @@ const OPTIONS = {
   priority: { type: 'string' },
   label: { type: 'string', multiple: true },
   parent: { type: 'string' },
+  pass: { type: 'string', multiple: true },
+  fail: { type: 'string', multiple: true },
+  req: { type: 'string' },
+  acc: { type: 'string', multiple: true },
 } as const;
 
 class UsageError extends Error {}
@@ -134,7 +141,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
       }
       case 'show': {
         const r = await api.getTask(need(0, '任务编号'));
-        print(r, taskFull(r.task, r.project, r.events));
+        print(r, taskFull(r.task, r.project, r.events, r));
         break;
       }
       case 'claim': {
@@ -166,6 +173,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
           links: [...(v.pr ?? []), ...(v.link ?? [])],
           tests: v.tests,
           followups: v.followup,
+          acceptanceResults: acceptanceResults(v.pass, v.fail),
         });
         const extra = r.proposed.length
           ? `\n后续任务已提交审核：${r.proposed.map((t) => t.code).join('、')}`
@@ -205,6 +213,29 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
         print(r, `已提交提议 ${r.task.code}，等人审核`);
         break;
       }
+      case 'sub': {
+        const parent = need(0, '父任务编号');
+        const title =
+          args.slice(1).join(' ') || flag(undefined, '子任务标题（写在父任务编号后面）');
+        const acceptance = v.acc ?? [];
+        if (!acceptance.length) throw new UsageError('至少写一条 --acc 验收标准');
+        const priority = v.priority as 'P0' | 'P1' | 'P2' | undefined;
+        if (priority && !['P0', 'P1', 'P2'].includes(priority))
+          throw new UsageError('--priority 只能是 P0、P1、P2');
+        const r = await api.createSubtask(parent, {
+          title,
+          requirements: flag(v.req, 'req'),
+          acceptance,
+          priority,
+        });
+        print(
+          r,
+          r.mode === 'auto'
+            ? `${r.task.code} 已创建，已归你，状态进行中`
+            : `${r.task.code} 已创建，等人分配`,
+        );
+        break;
+      }
       case 'comment': {
         const task = need(0, '任务编号');
         const r = await api.comment(task, args.slice(1).join(' ') || flag(undefined, '留言内容'));
@@ -229,4 +260,16 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<number> 
     }
     throw e;
   }
+}
+
+/** --pass 条目 / --fail "条目|原因" 变成逐条验收结果；都没写时返回 undefined。 */
+function acceptanceResults(pass: string[] = [], fail: string[] = []) {
+  const list = [
+    ...pass.map((item) => ({ item, pass: true })),
+    ...fail.map((x) => {
+      const [item, ...why] = x.split('|');
+      return { item: item.trim(), pass: false, note: why.join('|').trim() || undefined };
+    }),
+  ];
+  return list.length ? list : undefined;
 }

@@ -98,6 +98,13 @@ export class BoardClient implements BoardApi {
       body,
     });
   }
+  createSubtask(parent: string, body: Parameters<BoardApi['createSubtask']>[1]) {
+    return this.req<Awaited<ReturnType<BoardApi['createSubtask']>>>(
+      'POST',
+      `${this.t(parent)}/subtasks`,
+      body,
+    );
+  }
   propose(body: Parameters<BoardApi['propose']>[0]) {
     return this.req<Awaited<ReturnType<BoardApi['propose']>>>('POST', '/tasks', body);
   }

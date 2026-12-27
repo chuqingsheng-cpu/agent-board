@@ -163,7 +163,7 @@ describe('任务', () => {
       title: '补测试',
       projectName: '序拍匠',
       proposedBy: 'Claude Code',
-      parentCode: t.code,
+      originCode: t.code,
     });
   });
 });

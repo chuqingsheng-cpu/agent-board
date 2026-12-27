@@ -1,7 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DB } from '../db/db.module';
 import type { Db } from '../db/db';
-import { taskCode } from '../tasks/task.types';
+import { PAUSE_WARN_HOURS } from '@ab/shared';
+import { pausedSql } from '../tasks/task.store';
+import { codeOf } from '../tasks/task.types';
 
 /** “今天完成”按这个时区的 0 点算。 */
 const TZ = process.env.BOARD_TZ ?? 'Asia/Shanghai';
@@ -32,7 +34,9 @@ export class OverviewService {
         "SELECT id, name, summary, status FROM ab_projects WHERE status <> 'archived' ORDER BY created_at",
       ),
       this.db.query<CountRow>(
-        'SELECT project_id, status, count(*)::int AS n FROM ab_tasks GROUP BY project_id, status',
+        // 数字按父任务算；等你分配的子任务算进待审核
+        `SELECT project_id, status, count(*)::int AS n FROM ab_tasks
+          WHERE parent_id IS NULL OR status = 'review' GROUP BY project_id, status`,
       ),
       this.db.query<{ project_id: string; n: number }>(
         `SELECT project_id, count(*)::int AS n FROM ab_tasks
@@ -43,6 +47,8 @@ export class OverviewService {
       this.db.query<{
         id: string;
         seq: number;
+        parent_seq: number | null;
+        sub_no: number | null;
         project_id: string;
         title: string;
         last_progress_msg: string | null;
@@ -52,7 +58,7 @@ export class OverviewService {
         agent_name: string;
         agent_kind: string;
       }>(
-        `SELECT t.id, t.seq, t.project_id, t.title, t.last_progress_msg, t.progress_pct, t.lease_expires_at,
+        `SELECT t.id, t.seq, t.parent_seq, t.sub_no, t.project_id, t.title, t.last_progress_msg, t.progress_pct, t.lease_expires_at,
                 a.id AS agent_id, a.name AS agent_name, a.kind AS agent_kind
            FROM ab_tasks t JOIN ab_agents a ON a.id = t.claimed_by_agent_id
           WHERE t.status = 'in_progress' ORDER BY t.claimed_at`,
@@ -65,9 +71,11 @@ export class OverviewService {
         actor_type: string;
         agent_name: string | null;
         seq: number;
+        parent_seq: number | null;
+        sub_no: number | null;
       }>(
         `SELECT DISTINCT ON (t.project_id) t.project_id, e.at, e.type, e.message, e.actor_type,
-                a.name AS agent_name, t.seq
+                a.name AS agent_name, t.seq, t.parent_seq, t.sub_no
            FROM ab_task_events e JOIN ab_tasks t ON t.id = e.task_id
            LEFT JOIN ab_agents a ON a.id::text = e.actor_id
           ORDER BY t.project_id, e.id DESC`,
@@ -75,6 +83,8 @@ export class OverviewService {
       this.db.query<{
         id: string;
         seq: number;
+        parent_seq: number | null;
+        sub_no: number | null;
         project_id: string;
         project_name: string;
         title: string;
@@ -86,18 +96,26 @@ export class OverviewService {
         agent_name: string | null;
         lease_expires_at: Date | null;
         updated_at: Date;
+        paused: boolean;
+        parent_title: string | null;
       }>(
-        `SELECT t.id, t.seq, t.project_id, p.name AS project_name, t.title, t.status, t.priority, t.block,
-                t.created_by_type, c.name AS creator_name, a.name AS agent_name, t.lease_expires_at, t.updated_at
+        `SELECT t.id, t.seq, t.parent_seq, t.sub_no, t.project_id, p.name AS project_name, t.title, t.status, t.priority, t.block,
+                t.created_by_type, c.name AS creator_name, a.name AS agent_name, t.lease_expires_at, t.updated_at,
+                (t.status = 'in_progress' AND ${pausedSql('t')}) AS paused, par.title AS parent_title
            FROM ab_tasks t
            JOIN ab_projects p ON p.id = t.project_id AND p.status <> 'archived'
            LEFT JOIN ab_agents c ON c.id = t.created_by_agent_id
            LEFT JOIN ab_agents a ON a.id = t.claimed_by_agent_id
+           LEFT JOIN ab_tasks par ON par.id = t.parent_id
           WHERE t.status IN ('blocked', 'review')
-             OR (t.status = 'in_progress' AND t.lease_expires_at < now() + make_interval(mins => $1::int))
+             -- 租约快到期；等子任务暂停计时的不算，暂停超过 PAUSE_WARN_HOURS 小时才提醒
+             OR (t.status = 'in_progress' AND NOT ${pausedSql('t')}
+                 AND t.lease_expires_at < now() + make_interval(mins => $1::int))
+             OR (t.status = 'in_progress' AND ${pausedSql('t')}
+                 AND t.lease_expires_at < now() - make_interval(hours => $2::int))
           ORDER BY CASE t.status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END,
                    array_position(ARRAY['P0','P1','P2'], t.priority), t.updated_at`,
-        [LEASE_WARN_MIN],
+        [LEASE_WARN_MIN, PAUSE_WARN_HOURS],
       ),
       this.db.query<{ total: number; online: number }>(
         `SELECT count(*)::int AS total,
@@ -145,7 +163,7 @@ export class OverviewService {
           .filter((w) => w.project_id === p.id)
           .map((w) => ({
             taskId: w.id,
-            code: taskCode(w.seq),
+            code: codeOf(w),
             title: w.title,
             progress: w.last_progress_msg,
             progressPct: w.progress_pct,
@@ -157,7 +175,7 @@ export class OverviewService {
               at: last.at,
               type: last.type,
               message: last.message,
-              code: taskCode(last.seq),
+              code: codeOf(last),
               actor:
                 last.actor_type === 'agent'
                   ? (last.agent_name ?? 'agent')
@@ -184,9 +202,19 @@ export class OverviewService {
         agentsTotal: agents[0]?.total ?? 0,
       },
       attention: attention.map((t) => ({
-        kind: t.status === 'blocked' ? 'blocked' : t.status === 'review' ? 'review' : 'lease',
+        kind:
+          t.status === 'blocked'
+            ? 'blocked'
+            : t.status === 'review'
+              ? t.parent_seq != null
+                ? 'subtask'
+                : 'review'
+              : t.paused
+                ? 'paused'
+                : 'lease',
         taskId: t.id,
-        code: taskCode(t.seq),
+        code: codeOf(t),
+        parentTitle: t.parent_title,
         projectId: t.project_id,
         projectName: t.project_name,
         title: t.title,

@@ -16,6 +16,20 @@ export const CompleteBody = z.object({
   tests: z.string().max(2000).optional(),
   /** 建议的后续任务：每条会自动生成一个待审核的提议 */
   followups: z.array(text(200)).max(10).optional(),
+  /** 逐条验收结果。子任务必填，每条验收标准一项 */
+  acceptanceResults: z
+    .array(z.object({ item: text(300), pass: z.boolean(), note: z.string().max(500).optional() }))
+    .max(20)
+    .optional(),
+});
+
+/** agent 在自己领着的任务里拆子任务：要求和验收标准必填。 */
+export const SubtaskBody = z.object({
+  title: text(200),
+  requirements: text(20_000),
+  acceptance: z.array(text(300)).min(1).max(20),
+  priority: z.enum(['P0', 'P1', 'P2']).optional(),
+  labels: z.array(z.string().max(30)).max(10).optional(),
 });
 
 export const BlockBody = z.object({
@@ -44,3 +58,4 @@ export type ProgressInput = z.infer<typeof ProgressBody>;
 export type CompleteInput = z.infer<typeof CompleteBody>;
 export type BlockInput = z.infer<typeof BlockBody>;
 export type ProposeInput = z.infer<typeof ProposeBody>;
+export type SubtaskInput = z.infer<typeof SubtaskBody>;

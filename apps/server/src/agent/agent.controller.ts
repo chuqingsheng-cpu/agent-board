@@ -62,6 +62,12 @@ export class AgentController {
     return this.svc.release(a, id, body?.reason);
   }
 
+  @Post('tasks/:id/subtasks')
+  @HttpCode(201)
+  createSubtask(@CurrentAgent() a: AgentRow, @Param('id') id: string, @Body() body: unknown) {
+    return this.svc.createSubtask(a, id, body);
+  }
+
   @Post('tasks/:id/comments')
   @HttpCode(201)
   comment(@CurrentAgent() a: AgentRow, @Param('id') id: string, @Body() body: unknown) {

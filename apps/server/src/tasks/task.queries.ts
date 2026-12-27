@@ -2,7 +2,17 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AGENT_VISIBLE_STATUSES, TASK_STATUSES, type TaskStatus } from '@ab/shared';
 import { DB } from '../db/db.module';
 import type { Db } from '../db/db';
+import { pausedSql } from './task.store';
 import type { TaskRow } from './task.types';
+
+/** 列表里每个任务带上子任务计数，以及是否在等子任务（等你分配或别的 agent 在做）。 */
+export const SUB_COLUMNS = `
+  (SELECT count(*)::int FROM ab_tasks s WHERE s.parent_id = t.id AND s.status <> 'cancelled') AS sub_total,
+  (SELECT count(*)::int FROM ab_tasks s WHERE s.parent_id = t.id AND s.status = 'done') AS sub_done,
+  (SELECT count(*)::int FROM ab_tasks s WHERE s.parent_id = t.id
+     AND s.status IN ('review','ready','in_progress','blocked')) AS sub_open,
+  (SELECT count(*)::int FROM ab_tasks s WHERE s.parent_id = t.id AND s.status = 'review') AS sub_review,
+  (t.status = 'in_progress' AND ${pausedSql('t')}) AS paused`;
 
 const PRIORITY_ORDER = "array_position(ARRAY['P0','P1','P2'], t.priority)";
 
@@ -20,7 +30,7 @@ export class TaskQueries {
     projectIds: string[],
     statuses?: TaskStatus[],
   ): Promise<(TaskRow & { review_note: string | null })[]> {
-    const base = `SELECT t.*,
+    const base = `SELECT t.*, ${SUB_COLUMNS},
         (SELECT e.message FROM ab_task_events e WHERE e.task_id = t.id AND e.type = 'reject' ORDER BY e.id DESC LIMIT 1) AS review_note
        FROM ab_tasks t JOIN ab_projects p ON p.id = t.project_id
       WHERE t.project_id = ANY ($1::uuid[]) AND p.status <> 'archived'`;
@@ -35,7 +45,8 @@ export class TaskQueries {
     }
     return this.db.query(
       `${base} AND (
-           (t.status = 'ready' AND p.status = 'active' AND (t.assignee_agent_id IS NULL OR t.assignee_agent_id = $2))
+           (t.status = 'ready' AND p.status = 'active' AND (t.assignee_agent_id IS NULL OR t.assignee_agent_id = $2)
+            AND NOT t.sub_auto)
         OR (t.claimed_by_agent_id = $2 AND t.status IN ('in_progress','blocked'))
         OR (t.created_by_agent_id = $2 AND t.status IN ('review','draft')))
        ORDER BY CASE WHEN t.claimed_by_agent_id = $2 THEN 0 ELSE 1 END, ${PRIORITY_ORDER}, t.seq LIMIT 200`,

@@ -140,7 +140,7 @@ describe('干活', () => {
     expect(done.body.proposed[0]).toMatchObject({
       status: 'review',
       title: '补端到端测试',
-      parentId: t.id,
+      originId: t.id,
     });
 
     const detail = await as(tokA).get(`/api/agent/tasks/${t.id}`).expect(200);

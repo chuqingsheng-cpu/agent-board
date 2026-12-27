@@ -1,4 +1,4 @@
-import type { ActorType, TaskStatus } from '@ab/shared';
+import type { ActorType, SubtaskMode, TaskStatus } from '@ab/shared';
 
 export interface Actor {
   type: ActorType;
@@ -13,7 +13,16 @@ export interface TaskRow {
   id: string;
   seq: string | number;
   project_id: string;
+  /** 父任务（这是子任务时） */
   parent_id: string | null;
+  parent_seq: string | number | null;
+  sub_no: number | null;
+  /** 自动开始拆出来的：只归领着父任务的 agent */
+  sub_auto: boolean;
+  /** 从哪个任务引出的提议（完成报告里的后续任务、propose_task 的来源） */
+  origin_task_id: string | null;
+  /** 拆子任务的模式；空 = 跟项目走 */
+  subtask_mode: SubtaskMode | null;
   title: string;
   description_md: string;
   acceptance_md: string;
@@ -35,6 +44,12 @@ export interface TaskRow {
   version: number;
   created_at: Date;
   updated_at: Date;
+  /** 列表查询带上的：子任务计数、是否在等子任务（见 SUB_COLUMNS） */
+  sub_total?: number;
+  sub_done?: number;
+  sub_open?: number;
+  sub_review?: number;
+  paused?: boolean;
 }
 
 export interface TaskEventRow {
@@ -57,6 +72,7 @@ export interface CompletionReport {
   links?: string[];
   tests?: string;
   followups?: string[];
+  acceptanceResults?: { item: string; pass: boolean; note?: string }[];
 }
 
 /** 受阻说明：卡在哪、需要你做什么，都必填。 */
@@ -73,7 +89,19 @@ export interface NewTask {
   priority?: 'P0' | 'P1' | 'P2';
   labels?: string[];
   assigneeAgentId?: string | null;
-  parentId?: string | null;
+  /** 从哪个任务引出的 */
+  originId?: string | null;
+  subtaskMode?: SubtaskMode | null;
 }
 
 export const taskCode = (seq: string | number) => `T-${String(seq).padStart(4, '0')}`;
+
+/** 任务编号：普通任务 T-0051，子任务 T-0051-3。 */
+export const codeOf = (t: {
+  seq: string | number;
+  parent_seq?: string | number | null;
+  sub_no?: number | null;
+}) =>
+  t.parent_seq != null && t.sub_no != null
+    ? `${taskCode(t.parent_seq)}-${t.sub_no}`
+    : taskCode(t.seq);

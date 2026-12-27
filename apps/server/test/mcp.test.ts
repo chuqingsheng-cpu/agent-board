@@ -62,7 +62,7 @@ describe('远程 MCP（/mcp）', () => {
     await request(app.getHttpServer()).get('/mcp').expect(405);
   });
 
-  it('握手带使用规矩，有 10 个工具', async () => {
+  it('握手带使用规矩，有 11 个工具', async () => {
     const c = await remote();
     expect(c.getInstructions()).toContain('claim_task');
     const { tools } = await c.listTools();
@@ -72,6 +72,7 @@ describe('远程 MCP（/mcp）', () => {
         'block_task',
         'claim_task',
         'complete_task',
+        'create_subtask',
         'get_task',
         'list_projects',
         'list_tasks',
@@ -165,10 +166,10 @@ describe('远程 MCP（/mcp）', () => {
     expect(r).toContain('等人审核');
     const [row] = await app
       .get<Db>(DB)
-      .query<{ status: string; parent_id: string }>(
-        `SELECT status, parent_id FROM ab_tasks WHERE title = '新想法'`,
+      .query<{ status: string; origin_task_id: string }>(
+        `SELECT status, origin_task_id FROM ab_tasks WHERE title = '新想法'`,
       );
-    expect(row).toEqual({ status: 'review', parent_id: t.id });
+    expect(row).toEqual({ status: 'review', origin_task_id: t.id });
     await c.close();
   });
 });
@@ -234,5 +235,49 @@ describe.skipIf(!existsSync(boardBin))('命令行 board', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('拆子任务：自动开始归自己，父任务详情列出子任务，子任务交报告要写验收结果', async () => {
+    const t = await store.createByHuman(
+      { projectId: p1, title: '大任务', subtaskMode: 'auto' },
+      'publish',
+    );
+    const c = await remote();
+    const code = `T-${String(t.seq).padStart(4, '0')}`;
+    text(await c.callTool({ name: 'claim_task', arguments: { task: code } }));
+    const r = text(
+      await c.callTool({
+        name: 'create_subtask',
+        arguments: {
+          parent_task: code,
+          title: '第一步',
+          requirements: '先做第一步',
+          acceptance: ['能跑'],
+        },
+      }),
+    );
+    expect(r).toContain(`${code}-1 已创建，已归你`);
+    const g = text(await c.callTool({ name: 'get_task', arguments: { task: code } }));
+    expect(g).toContain('模式：自动开始');
+    expect(g).toContain(`${code}-1`);
+    const bad = await c.callTool({
+      name: 'complete_task',
+      arguments: { task: `${code}-1`, summary: '好了' },
+    });
+    expect(bad.isError).toBe(true);
+    const good = text(
+      await c.callTool({
+        name: 'complete_task',
+        arguments: {
+          task: `${code}-1`,
+          summary: '好了',
+          acceptance_results: [{ item: '能跑', pass: true }],
+        },
+      }),
+    );
+    expect(good).toContain('已标成已完成');
+    const list = text(await c.callTool({ name: 'list_tasks', arguments: { project: '序拍匠' } }));
+    expect(list).toContain('子任务 1/1 完成，都了结了');
+    await c.close();
   });
 });
