@@ -14,7 +14,10 @@ import { agents, loadAgents, onBoardEvent } from '@/store';
 type ReviewTask = TaskDto & {
   projectName: string;
   proposedBy: string | null;
-  parentCode: string | null;
+  /** 从哪个任务引出的提议 */
+  originCode: string | null;
+  /** 是子任务时：父任务标题 */
+  parentTitle: string | null;
 };
 
 const route = useRoute();
@@ -47,7 +50,8 @@ watch(
   (t) => {
     if (!t) return;
     pick.priority = t.priority;
-    pick.assigneeAgentId = t.assigneeAgentId ?? '';
+    // 子任务默认交回拆它的 agent
+    pick.assigneeAgentId = t.assigneeAgentId ?? (t.parentId ? (t.createdBy.agentId ?? '') : '');
   },
   { immediate: true },
 );
@@ -63,6 +67,32 @@ const assignable = computed(() =>
     (a) => !a.disabled && current.value && a.projectIds.includes(current.value.projectId),
   ),
 );
+
+/** 同一个父任务下还在等分配的子任务（含当前这条）。 */
+const siblings = computed(() =>
+  current.value?.parentId ? list.value.filter((t) => t.parentId === current.value!.parentId) : [],
+);
+
+/** 这个父任务的子任务全部批准：各自交回拆它的 agent。 */
+async function approveAll() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    for (const t of siblings.value) {
+      await api(`/api/admin/tasks/${t.id}/actions/approve`, {
+        body: { expectedVersion: t.version, assigneeAgentId: t.createdBy.agentId ?? null },
+      });
+    }
+    ElMessage.success(`${siblings.value.length} 个子任务已批准，交回拆它的 agent`);
+    void router.replace({ query: {} });
+    await load();
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    await load();
+  } finally {
+    busy.value = false;
+  }
+}
 
 function next() {
   const i = list.value.findIndex((t) => t.id === currentId.value);
@@ -88,7 +118,7 @@ async function approve() {
     await api(`/api/admin/tasks/${t.id}/actions/approve`, {
       body: { expectedVersion: version, assigneeAgentId: pick.assigneeAgentId || null },
     });
-    ElMessage.success(`${t.code} 已通过，放到可领取`);
+    ElMessage.success(t.parentId ? `${t.code} 已批准，交出去了` : `${t.code} 已通过，放到可领取`);
     next();
     await load();
   } catch (e) {
@@ -103,16 +133,18 @@ async function reject() {
   if (!t) return;
   try {
     const r = await ElMessageBox.prompt(
-      t.proposedBy
-        ? `意见会出现在 ${t.proposedBy} 下次查看任务的结果里`
-        : '写给自己的意见，任务回到草稿',
-      `退回 ${t.code}`,
-      { inputType: 'textarea', inputValidator: (v) => (v?.trim() ? true : '退回要写意见') },
+      t.parentId
+        ? `驳回后这个子任务取消，原因记在父任务的时间线上，${t.proposedBy ?? 'agent'} 能看到`
+        : t.proposedBy
+          ? `意见会出现在 ${t.proposedBy} 下次查看任务的结果里`
+          : '写给自己的意见，任务回到草稿',
+      t.parentId ? `驳回 ${t.code}` : `退回 ${t.code}`,
+      { inputType: 'textarea', inputValidator: (v) => (v?.trim() ? true : '要写原因') },
     );
     await api(`/api/admin/tasks/${t.id}/actions/reject`, {
       body: { message: r.value.trim(), expectedVersion: t.version },
     });
-    ElMessage.success(`${t.code} 已退回`);
+    ElMessage.success(t.parentId ? `${t.code} 已驳回` : `${t.code} 已退回`);
     next();
     await load();
   } catch (e) {
@@ -163,7 +195,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
           >
             <div class="it">{{ t.title }}</div>
             <div class="small muted">
-              {{ t.code }} · {{ t.proposedBy ? `${t.proposedBy} 提议` : '你的草稿' }} ·
+              {{ t.code }} ·
+              {{
+                t.parentId
+                  ? `${t.proposedBy ?? '你'} 拆的子任务`
+                  : t.proposedBy
+                    ? `${t.proposedBy} 提议`
+                    : '你的草稿'
+              }}
+              ·
               {{ relTime(t.createdAt) }}
             </div>
           </div>
@@ -173,13 +213,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
       <div v-if="current" class="ab-card detail" data-test="review-detail">
         <div class="small muted">
           {{ current.projectName }} · {{ current.code }}
-          <template v-if="current.parentCode"> · 来自 {{ current.parentCode }} 的完成报告</template>
+          <template v-if="current.parentId">
+            · 来自 {{ current.parentCode }} {{ current.parentTitle }} 的子任务
+          </template>
+          <template v-else-if="current.originCode">
+            · 来自 {{ current.originCode }} 的完成报告</template
+          >
           <template v-if="current.createdBy.agentId">
-            · <AgentChip :id="current.createdBy.agentId" :name="`${current.proposedBy} 提议`" />
+            ·
+            <AgentChip
+              :id="current.createdBy.agentId"
+              :name="`${current.proposedBy} ${current.parentId ? '拆的' : '提议'}`"
+            />
           </template>
         </div>
         <div class="title">{{ current.title }}</div>
-        <h5>说明</h5>
+        <h5>{{ current.parentId ? '要求' : '说明' }}</h5>
         <div class="md">{{ current.description || '（没写说明）' }}</div>
         <h5>验收标准</h5>
         <div class="md">{{ current.acceptance || '（没写验收标准）' }}</div>
@@ -191,20 +240,41 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
               <el-option label="P2 不急" value="P2" />
             </el-select>
           </el-form-item>
-          <el-form-item label="指派">
-            <el-select v-model="pick.assigneeAgentId" clearable placeholder="不指派，谁空谁领">
-              <el-option v-for="a in assignable" :key="a.id" :label="a.name" :value="a.id" />
+          <el-form-item :label="current.parentId ? '交给谁' : '指派'">
+            <el-select
+              v-model="pick.assigneeAgentId"
+              clearable
+              :placeholder="current.parentId ? '谁空谁领' : '不指派，谁空谁领'"
+              data-test="rv-assignee"
+            >
+              <el-option
+                v-for="a in assignable"
+                :key="a.id"
+                :label="
+                  a.id === current.createdBy.agentId && current.parentId
+                    ? `${a.name}（拆它的）`
+                    : a.name
+                "
+                :value="a.id"
+              />
             </el-select>
           </el-form-item>
         </div>
         <div class="acts">
-          <el-button type="primary" :loading="busy" data-test="rv-approve" @click="approve"
-            >通过</el-button
-          >
+          <el-button type="primary" :loading="busy" data-test="rv-approve" @click="approve">{{
+            current.parentId ? '批准并交出去' : '通过'
+          }}</el-button>
           <el-button @click="editing = true">改一改再通过</el-button>
-          <el-button type="danger" plain data-test="rv-reject" @click="reject"
-            >退回（附意见）</el-button
+          <el-button
+            v-if="siblings.length > 1"
+            :loading="busy"
+            data-test="rv-approve-all"
+            @click="approveAll"
+            >这个父任务的 {{ siblings.length }} 个全部批准</el-button
           >
+          <el-button type="danger" plain data-test="rv-reject" @click="reject">{{
+            current.parentId ? '驳回（附原因）' : '退回（附意见）'
+          }}</el-button>
           <span class="muted small keys">快捷键 A 通过 · R 退回 · J/K 上下</span>
         </div>
       </div>

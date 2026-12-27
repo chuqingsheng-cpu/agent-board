@@ -18,8 +18,12 @@ defineEmits<{ open: [] }>();
   >
     <div class="m">
       {{ task.code }} <span class="pri" :class="task.priority">{{ task.priority }}</span>
+      <span v-if="task.parentCode" class="parent">↳ {{ task.parentCode }}</span>
+      <span v-if="task.paused" class="lease" title="有子任务在等你分配或别的 agent 在做，租约暂停"
+        >等子任务</span
+      >
       <span
-        v-if="task.status === 'in_progress'"
+        v-else-if="task.status === 'in_progress'"
         class="lease"
         :class="{ warn: leaseLeftMin(task.leaseExpiresAt) < 10 }"
         >剩 {{ leaseLeftMin(task.leaseExpiresAt) }} 分</span
@@ -61,6 +65,13 @@ defineEmits<{ open: [] }>();
       需要你：{{ task.block.need }}
     </div>
     <div v-else-if="task.status === 'done' && task.report" class="p">{{ task.report.summary }}</div>
+    <div v-if="task.subtasks?.total" class="m subs" data-test="subtask-count">
+      <span class="mini"
+        ><b :style="{ width: (task.subtasks.done / task.subtasks.total) * 100 + '%' }"
+      /></span>
+      子任务 {{ task.subtasks.done }}/{{ task.subtasks.total }}
+      <span v-if="task.subtasks.review" class="wait">{{ task.subtasks.review }} 个等你分配</span>
+    </div>
   </div>
 </template>
 
@@ -130,6 +141,28 @@ defineEmits<{ open: [] }>();
 }
 .lease {
   margin-left: auto;
+}
+.parent {
+  color: var(--ab-muted);
+}
+.subs {
+  margin-top: 5px;
+}
+.mini {
+  display: inline-block;
+  width: 46px;
+  height: 5px;
+  background: var(--ab-line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.mini b {
+  display: block;
+  height: 100%;
+  background: var(--ab-s-done);
+}
+.wait {
+  color: var(--ab-s-review);
 }
 .lease.warn {
   color: var(--ab-s-review);

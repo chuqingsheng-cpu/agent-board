@@ -22,8 +22,16 @@ const projects: ProjectDto[] = [
     summary: '工序拍照',
     repoUrls: ['github.com/me/workflow'],
     status: 'active',
+    subtaskMode: 'review' as const,
   },
-  { id: 'p2', name: '快图匠', summary: '', repoUrls: [], status: 'paused' },
+  {
+    id: 'p2',
+    name: '快图匠',
+    summary: '',
+    repoUrls: [],
+    status: 'paused',
+    subtaskMode: 'review' as const,
+  },
 ];
 const agentList: AgentDto[] = [
   {
@@ -56,7 +64,7 @@ const agentList: AgentDto[] = [
 
 function rtask(
   id: string,
-  o: Partial<TaskDto> & { projectName: string; proposedBy: string | null; parentCode?: string },
+  o: Partial<TaskDto> & { projectName: string; proposedBy: string | null; originCode?: string },
 ) {
   return {
     id,
@@ -88,7 +96,7 @@ function rtask(
   };
 }
 let reviewList = [
-  rtask('r1', { projectName: '序拍匠', proposedBy: 'Claude Code @ 笔记本', parentCode: 'T-0040' }),
+  rtask('r1', { projectName: '序拍匠', proposedBy: 'Claude Code @ 笔记本', originCode: 'T-0040' }),
   rtask('r2', { projectName: '序拍匠', proposedBy: null }),
   rtask('r3', { projectName: '快图匠', projectId: 'p2', proposedBy: null }),
 ];

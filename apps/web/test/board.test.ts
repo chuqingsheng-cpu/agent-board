@@ -22,6 +22,7 @@ const project: ProjectDto = {
   summary: '工序拍照',
   repoUrls: ['github.com/me/workflow'],
   status: 'active',
+  subtaskMode: 'review' as const,
 };
 const agentList: AgentDto[] = [
   {
@@ -67,6 +68,11 @@ function task(o: Partial<TaskDto>): TaskDto {
     code: `T-00${seq}`,
     projectId: 'p1',
     parentId: null,
+    parentCode: null,
+    subNo: null,
+    subAuto: false,
+    originId: null,
+    subtaskMode: null,
     title: `任务 ${seq}`,
     description: '说明',
     acceptance: '- 第一条\n- 第二条',
@@ -105,7 +111,49 @@ const doing = task({
   lastProgress: '核对签名',
   progressPct: 60,
 });
+const big = task({
+  status: 'in_progress',
+  title: '大任务',
+  claimedByAgentId: 'a1',
+  claimedAt: iso(40),
+  leaseExpiresAt: iso(30),
+  subtasks: { total: 3, done: 1, open: 2, review: 1 },
+  paused: true,
+});
+const subs: TaskDto[] = [
+  task({
+    parentId: big.id,
+    parentCode: big.code,
+    subNo: 1,
+    code: `${big.code}-1`,
+    title: '第一步',
+    status: 'done',
+    report: { summary: '好', acceptanceResults: [{ item: 'a', pass: true }] },
+  }),
+  task({
+    parentId: big.id,
+    parentCode: big.code,
+    subNo: 2,
+    code: `${big.code}-2`,
+    title: '第二步',
+    status: 'review',
+    createdBy: { type: 'agent', agentId: 'a1' },
+  }),
+  task({
+    parentId: big.id,
+    parentCode: big.code,
+    subNo: 3,
+    code: `${big.code}-3`,
+    title: '第三步',
+    status: 'in_progress',
+    claimedByAgentId: 'a2',
+    lastProgress: '在写',
+    progressPct: 30,
+  }),
+];
 const tasks: TaskDto[] = [
+  big,
+  ...subs,
   task({ status: 'draft' }),
   task({ status: 'review', createdBy: { type: 'agent', agentId: 'a1' } }),
   task({ status: 'ready', priority: 'P2', title: '不急的' }),
@@ -187,6 +235,8 @@ function fakeFetch(url: string, init?: RequestInit) {
   if (url.startsWith('/api/admin/tasks?project=')) return json({ tasks });
   if (url === `/api/admin/tasks/${blocked.id}` && (init?.method ?? 'GET') === 'GET')
     return json({ task: blocked, events });
+  if (url === `/api/admin/tasks/${big.id}` && (init?.method ?? 'GET') === 'GET')
+    return json({ task: big, events: [], subtasks: subs, subtaskMode: 'review' });
   if (url.includes('/actions/')) return json({ task: { ...blocked, status: 'ready' } });
   if (url === '/api/admin/agents') return json({ agents: agentList });
   if (url === '/api/admin/projects') return json({ projects: [project] });
@@ -270,6 +320,48 @@ describe('项目看板', () => {
     const act = calls.find((c) => c.url.includes('/actions/resume'))!;
     expect(act.method).toBe('POST');
     expect(act.body).toEqual({ message: '已处理，恢复：路由加好了', expectedVersion: 1 });
+  });
+});
+
+describe('子任务', () => {
+  it('看板默认只放父任务，卡片写子任务完成数和等你分配；勾上后子任务单独显示', async () => {
+    const { w } = await mountBoard();
+    const col = w.find('[data-test="col-in_progress"]');
+    const card = col.findAll('[data-test="task-card"]').find((c) => c.text().includes('大任务'))!;
+    expect(card.text()).toContain('子任务 1/3');
+    expect(card.text()).toContain('1 个等你分配');
+    expect(card.text()).toContain('等子任务');
+    expect(w.text()).not.toContain('第二步');
+
+    await w.find('[data-test="show-subtasks"] input').setValue(true);
+    expect(w.find('[data-test="col-review"]').text()).toContain('第二步');
+    expect(w.find('[data-test="col-review"]').text()).toContain(`↳ ${big.code}`);
+  });
+
+  it('父任务详情列出子任务，能改模式，点一行打开子任务', async () => {
+    const { w, router } = await mountBoard(`/p/p1?task=${big.id}`);
+    const drawer = document.querySelector('[data-test="task-drawer"]')!;
+    const block = drawer.querySelector('[data-test="d-subtasks"]')!;
+    expect(block.textContent).toContain('1 / 3 完成');
+    const rows = [...block.querySelectorAll('[data-test="d-sub"]')].map((r) => r.textContent);
+    expect(rows[0]).toContain('验收 1/1 通过');
+    expect(rows[1]).toContain('等你分配');
+    expect(rows[2]).toContain('在写 · 30%');
+    expect(drawer.querySelector('[data-test="d-paused"]')!.textContent).toContain('租约暂停');
+    expect(drawer.querySelector('[data-test="act-finish"]')).not.toBeNull();
+
+    const auto = [...block.querySelectorAll('[data-test="d-mode"] label')].find((l) =>
+      l.textContent?.includes('自动开始'),
+    ) as HTMLElement;
+    auto.click();
+    await flushPromises();
+    const patch = calls.find((c) => c.url === `/api/admin/tasks/${big.id}` && c.method === 'PATCH');
+    expect(patch?.body).toMatchObject({ subtaskMode: 'auto' });
+
+    (block.querySelectorAll('[data-test="d-sub"]')[2] as HTMLElement).click();
+    await flushPromises();
+    expect(router.currentRoute.value.query.task).toBe(subs[2].id);
+    w.unmount();
   });
 });
 

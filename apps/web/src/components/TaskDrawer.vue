@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TaskStatus } from '@ab/shared';
+import { SUBTASK_MODE_LABELS, SUBTASK_MODES, type SubtaskMode, type TaskStatus } from '@ab/shared';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { api, ApiError } from '@/api/http';
@@ -14,10 +14,12 @@ import TaskForm from './TaskForm.vue';
  * 底部按钮只显示你现在能做的操作，危险操作要二次确认。
  */
 const props = defineProps<{ taskId: string | null }>();
-const emit = defineEmits<{ close: []; changed: [t: TaskDto] }>();
+const emit = defineEmits<{ close: []; changed: [t: TaskDto]; open: [id: string] }>();
 
 const task = ref<TaskDto | null>(null);
 const events = ref<EventDto[]>([]);
+const subtasks = ref<TaskDto[]>([]);
+const subtaskMode = ref<SubtaskMode>('review');
 const loading = ref(false);
 const editing = ref(false);
 const reply = ref('');
@@ -28,9 +30,16 @@ async function load() {
   loading.value = !task.value || task.value.id !== props.taskId;
   try {
     if (!agents.value.length) await loadAgents();
-    const r = await api<{ task: TaskDto; events: EventDto[] }>(`/api/admin/tasks/${props.taskId}`);
+    const r = await api<{
+      task: TaskDto;
+      events: EventDto[];
+      subtasks: TaskDto[];
+      subtaskMode: SubtaskMode;
+    }>(`/api/admin/tasks/${props.taskId}`);
     task.value = r.task;
     events.value = r.events;
+    subtasks.value = r.subtasks ?? [];
+    subtaskMode.value = r.subtaskMode;
   } catch (e) {
     ElMessage.error((e as Error).message);
     emit('close');
@@ -49,9 +58,10 @@ watch(
   },
   { immediate: true },
 );
-// 这个任务有变化（比如 agent 报了进度）就刷新
+// 这个任务或它的子任务有变化（比如 agent 报了进度）就刷新
 const off = onBoardEvent((e) => {
-  if (e.taskId && e.taskId === props.taskId) void load();
+  if (!e.taskId) return;
+  if (e.taskId === props.taskId || subtasks.value.some((x) => x.id === e.taskId)) void load();
 });
 onUnmounted(off);
 
@@ -95,6 +105,113 @@ const ACTIONS: Record<TaskStatus, Act[]> = {
   ],
   cancelled: [],
 };
+// ---------- 子任务 ----------
+
+const openSubs = computed(() =>
+  subtasks.value.filter((x) => ['review', 'ready', 'in_progress', 'blocked'].includes(x.status)),
+);
+const liveSubs = computed(() => subtasks.value.filter((x) => x.status !== 'cancelled'));
+const doneSubs = computed(() => subtasks.value.filter((x) => x.status === 'done').length);
+/** 父任务（不是子任务）、没完结的，才显示子任务块。 */
+const showSubs = computed(
+  () =>
+    !!task.value &&
+    !task.value.parentId &&
+    (subtasks.value.length > 0 || !['draft', 'done', 'cancelled'].includes(task.value.status)),
+);
+const projectMode = computed(
+  () => projectList.value.find((p) => p.id === task.value?.projectId)?.subtaskMode ?? 'review',
+);
+
+async function setMode(m: SubtaskMode) {
+  const t = task.value!;
+  try {
+    // 选回和项目一样的就清掉，跟项目走
+    await api(`/api/admin/tasks/${t.id}`, {
+      method: 'PATCH',
+      body: { subtaskMode: m === projectMode.value ? null : m, expectedVersion: t.version },
+    });
+    ElMessage.success(`子任务模式：${SUBTASK_MODE_LABELS[m]}`);
+    await load();
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+    await load();
+  }
+}
+
+/** 一行子任务下面的一句话：完成的显示验收通过几条，进行中的显示最新进度。 */
+function subLine(x: TaskDto) {
+  if (x.status === 'done') {
+    const r = x.report?.acceptanceResults;
+    return r?.length ? `验收 ${r.filter((i) => i.pass).length}/${r.length} 通过` : '已完成';
+  }
+  if (x.status === 'in_progress') return `${x.lastProgress ?? '还没开始'} · ${x.progressPct ?? 0}%`;
+  if (x.status === 'blocked') return `需要你：${x.block?.need ?? ''}`;
+  if (x.status === 'review') return '等你分配';
+  if (x.status === 'ready')
+    return x.assigneeAgentId ? `交给 ${agentName(x.assigneeAgentId)}` : '谁空谁领';
+  return STATUS_LABELS[x.status];
+}
+const subAuthors = computed(() => {
+  const names = [
+    ...new Set(
+      liveSubs.value.map((x) =>
+        x.createdBy.type === 'agent' ? agentName(x.createdBy.agentId) : '你',
+      ),
+    ),
+  ];
+  return names.length ? `${names.join('、')} 拆的` : '';
+});
+
+const adding = ref(false);
+const newSub = ref({ title: '', requirements: '', acceptance: '', assigneeAgentId: '' });
+const assignable = computed(() =>
+  agents.value.filter((a) => !a.disabled && a.projectIds.includes(task.value?.projectId ?? '')),
+);
+async function addSub() {
+  const f = newSub.value;
+  const acceptance = f.acceptance
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!f.title.trim() || !f.requirements.trim() || !acceptance.length) {
+    ElMessage.error('标题、要求、验收标准都要写');
+    return;
+  }
+  try {
+    await api(`/api/admin/tasks/${task.value!.id}/subtasks`, {
+      body: {
+        title: f.title.trim(),
+        requirements: f.requirements.trim(),
+        acceptance,
+        assigneeAgentId: f.assigneeAgentId || null,
+      },
+    });
+    adding.value = false;
+    newSub.value = { title: '', requirements: '', acceptance: '', assigneeAgentId: '' };
+    await load();
+  } catch (e) {
+    ElMessage.error((e as Error).message);
+  }
+}
+
+async function finish() {
+  try {
+    const r = await ElMessageBox.prompt(
+      `还有 ${openSubs.value.length} 个子任务没完成，会一起取消。写一句说明，会作为完成报告的摘要。`,
+      '强制完成',
+      {
+        inputType: 'textarea',
+        inputValidator: (v) => (v?.trim() ? true : '要写一句说明'),
+        confirmButtonText: '强制完成',
+      },
+    );
+    await act('finish', { message: r.value.trim(), expectedVersion: task.value!.version });
+  } catch {
+    // 取消了
+  }
+}
+
 const CANCELLABLE: TaskStatus[] = ['draft', 'review', 'ready', 'in_progress', 'blocked'];
 const EDITABLE: TaskStatus[] = ['draft', 'review', 'ready', 'in_progress', 'blocked'];
 
@@ -200,6 +317,8 @@ const duration = computed(() => {
   const m = Math.round((new Date(t.doneAt).getTime() - new Date(t.claimedAt).getTime()) / 60_000);
   return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
 });
+/** 逐条验收结果（完成报告里有就用它）。 */
+const results = computed(() => task.value?.report?.acceptanceResults ?? []);
 const acceptanceLines = computed(() =>
   (task.value?.acceptance ?? '')
     .split('\n')
@@ -226,6 +345,11 @@ const acceptanceLines = computed(() =>
             l
           }}</el-tag>
           <el-button class="x" text size="small" @click="emit('close')">关闭</el-button>
+        </div>
+        <div v-if="task.parentId" class="small muted">
+          <a class="link" data-test="d-parent" @click="emit('open', task.parentId)"
+            >{{ task.parentCode }} 的子任务</a
+          ><template v-if="task.subAuto"> · 自动开始</template>
         </div>
         <div class="title">{{ task.title }}</div>
         <span class="st" :style="{ background: statusColor(task.status) }" data-test="d-status">{{
@@ -256,9 +380,95 @@ const acceptanceLines = computed(() =>
               }"
             />
           </div>
-          <div class="small" :class="leaseLeftMin(task.leaseExpiresAt) < 10 ? 'warn' : 'muted'">
+          <div v-if="task.paused" class="small muted" data-test="d-paused">
+            {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} ·
+            在等子任务（等你分配或别的 agent 在做），租约暂停，不会被收回
+          </div>
+          <div
+            v-else
+            class="small"
+            :class="leaseLeftMin(task.leaseExpiresAt) < 10 ? 'warn' : 'muted'"
+          >
             {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} · 租约剩
             {{ leaseLeftMin(task.leaseExpiresAt) }} 分钟（{{ fmt(task.leaseExpiresAt!) }} 到期）
+          </div>
+        </div>
+
+        <!-- 子任务清单（设计稿第 2 节） -->
+        <div v-if="showSubs" class="blk" data-test="d-subtasks">
+          <h5 class="subh">
+            子任务
+            <span v-if="liveSubs.length" class="cnt"
+              ><span class="mini"
+                ><b :style="{ width: (doneSubs / liveSubs.length) * 100 + '%' }" /></span
+              >{{ doneSubs }} / {{ liveSubs.length }} 完成</span
+            >
+            <el-radio-group
+              :model-value="subtaskMode"
+              size="small"
+              class="mode"
+              data-test="d-mode"
+              @change="(m: string | number | boolean | undefined) => setMode(m as SubtaskMode)"
+            >
+              <el-radio-button v-for="m in SUBTASK_MODES" :key="m" :value="m">{{
+                SUBTASK_MODE_LABELS[m]
+              }}</el-radio-button>
+            </el-radio-group>
+          </h5>
+          <div v-if="subtasks.length" class="sub">
+            <div
+              v-for="x in subtasks"
+              :key="x.id"
+              class="sr"
+              :class="{ off: x.status === 'cancelled' }"
+              data-test="d-sub"
+              @click="emit('open', x.id)"
+            >
+              <span class="code">{{ x.code }}</span>
+              <span class="tt"
+                >{{ x.title }}<span class="small muted line">{{ subLine(x) }}</span></span
+              >
+              <span class="st" :style="{ background: statusColor(x.status) }">{{
+                x.status === 'review' ? '等你分配' : STATUS_LABELS[x.status]
+              }}</span>
+            </div>
+          </div>
+          <div v-else class="small muted">
+            {{
+              subtaskMode === 'off'
+                ? '这个任务不允许 agent 拆子任务。'
+                : '还没有子任务。agent 领了以后可以自己拆。'
+            }}
+          </div>
+          <div v-if="!['done', 'cancelled'].includes(task.status)" class="subf">
+            <el-button size="small" data-test="d-add-sub" @click="adding = !adding"
+              >＋ 我也加一个子任务</el-button
+            >
+            <span class="small muted">{{ subAuthors }}</span>
+          </div>
+          <div v-if="adding" class="addf">
+            <el-input v-model="newSub.title" size="small" placeholder="标题" maxlength="200" />
+            <el-input
+              v-model="newSub.requirements"
+              type="textarea"
+              :rows="2"
+              placeholder="要求：要做什么、做到什么程度"
+            />
+            <el-input
+              v-model="newSub.acceptance"
+              type="textarea"
+              :rows="2"
+              placeholder="验收标准，每行一条"
+            />
+            <el-select
+              v-model="newSub.assigneeAgentId"
+              size="small"
+              clearable
+              placeholder="谁空谁领"
+            >
+              <el-option v-for="a in assignable" :key="a.id" :label="a.name" :value="a.id" />
+            </el-select>
+            <div><el-button size="small" type="primary" @click="addSub">加上</el-button></div>
           </div>
         </div>
 
@@ -297,6 +507,15 @@ const acceptanceLines = computed(() =>
             ><dt>测试</dt>
             <dd>{{ task.report.tests }}</dd></template
           >
+          <template v-if="results.length">
+            <dt>验收结果</dt>
+            <dd>
+              <div v-for="(r, i) in results" :key="i" :class="r.pass ? '' : 'fail'">
+                {{ r.pass ? '☑' : '☒' }} {{ r.item
+                }}<template v-if="r.note">（{{ r.note }}）</template>
+              </div>
+            </dd>
+          </template>
           <template v-if="task.report.followups?.length">
             <dt>遗留 / 建议后续</dt>
             <dd>{{ task.report.followups.join('；') }}（已提议为新任务，在审核队列）</dd>
@@ -307,7 +526,7 @@ const acceptanceLines = computed(() =>
           <h5>说明</h5>
           <div class="md">{{ task.description || '（没写说明）' }}</div>
         </div>
-        <div v-if="acceptanceLines.length" class="blk">
+        <div v-if="acceptanceLines.length && !results.length" class="blk">
           <h5>验收标准</h5>
           <div class="md">
             <div v-for="(l, i) in acceptanceLines" :key="i">
@@ -355,6 +574,12 @@ const acceptanceLines = computed(() =>
           :data-test="`act-${a.action}`"
           @click="run(a)"
           >{{ a.label }}</el-button
+        >
+        <el-button
+          v-if="openSubs.length && ['in_progress', 'blocked'].includes(task.status)"
+          data-test="act-finish"
+          @click="finish"
+          >强制完成</el-button
         >
         <el-button
           v-if="EDITABLE.includes(task.status)"
@@ -498,6 +723,89 @@ h5 a {
 }
 .warn {
   color: var(--ab-s-review);
+}
+.link {
+  cursor: pointer;
+}
+.subh {
+  align-items: center;
+}
+.subh .cnt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 400;
+  color: var(--ab-sub);
+}
+.subh .mode {
+  margin-left: auto;
+}
+.mini {
+  display: inline-block;
+  width: 46px;
+  height: 5px;
+  background: var(--ab-line2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.mini b {
+  display: block;
+  height: 100%;
+  background: var(--ab-s-done);
+}
+.sub {
+  border: 1px solid var(--ab-line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.sr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--ab-line2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.sr:first-child {
+  border-top: 0;
+}
+.sr:hover {
+  background: #fafbfc;
+}
+.sr.off {
+  opacity: 0.5;
+}
+.sr .code {
+  color: var(--ab-muted);
+  font-size: 12px;
+  min-width: 64px;
+}
+.sr .tt {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.sr .line {
+  display: block;
+}
+.subf {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.subf .muted {
+  margin-left: auto;
+}
+.addf {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.fail {
+  color: var(--ab-s-blocked);
 }
 .tl {
   list-style: none;

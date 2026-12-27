@@ -25,7 +25,8 @@ const today = new Date().toLocaleDateString('zh-CN', {
 });
 
 function openAttention(it: AttentionItem) {
-  if (it.kind === 'review') void router.push({ path: '/review', query: { task: it.taskId } });
+  if (it.kind === 'review' || it.kind === 'subtask')
+    void router.push({ path: '/review', query: { task: it.taskId } });
   else void router.push({ path: `/p/${it.projectId}`, query: { task: it.taskId } });
 }
 function openProject(id: string, column?: string) {

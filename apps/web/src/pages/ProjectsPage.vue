@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { SUBTASK_MODE_LABELS, SUBTASK_MODES, type SubtaskMode } from '@ab/shared';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '@/api/http';
@@ -40,9 +41,18 @@ const dlg = reactive({
   summary: '',
   repos: '',
   status: 'active' as ProjectDto['status'],
+  subtaskMode: 'review' as SubtaskMode,
 });
 const openCreate = () =>
-  Object.assign(dlg, { open: true, id: '', name: '', summary: '', repos: '', status: 'active' });
+  Object.assign(dlg, {
+    open: true,
+    id: '',
+    name: '',
+    summary: '',
+    repos: '',
+    status: 'active',
+    subtaskMode: 'review',
+  });
 const openEdit = (p: ProjectDto) =>
   Object.assign(dlg, {
     open: true,
@@ -51,6 +61,7 @@ const openEdit = (p: ProjectDto) =>
     summary: p.summary,
     repos: p.repoUrls.join('\n'),
     status: p.status,
+    subtaskMode: p.subtaskMode ?? 'review',
   });
 
 async function save() {
@@ -77,6 +88,7 @@ async function save() {
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean),
+    subtaskMode: dlg.subtaskMode,
   };
   try {
     if (dlg.id)
@@ -164,6 +176,13 @@ async function save() {
             :rows="3"
             placeholder="github.com/你的账号/仓库名"
           />
+        </el-form-item>
+        <el-form-item label="agent 拆子任务（新任务默认用这个，每个任务还能单独改）">
+          <el-radio-group v-model="dlg.subtaskMode" data-test="pj-subtask-mode">
+            <el-radio-button v-for="m in SUBTASK_MODES" :key="m" :value="m">{{
+              SUBTASK_MODE_LABELS[m]
+            }}</el-radio-button>
+          </el-radio-group>
         </el-form-item>
         <el-form-item v-if="dlg.id" label="状态">
           <el-radio-group v-model="dlg.status">
