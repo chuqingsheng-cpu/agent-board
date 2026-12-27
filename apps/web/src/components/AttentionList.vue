@@ -10,6 +10,8 @@ const META = {
   blocked: { label: '受阻', color: 'var(--ab-s-blocked)', action: '处理' },
   lease: { label: '租约将到期', color: 'var(--ab-s-review)', action: '查看' },
   review: { label: '待审核', color: 'var(--ab-s-review)', action: '审核' },
+  subtask: { label: '等你分配', color: 'var(--ab-s-review)', action: '分配' },
+  paused: { label: '等子任务', color: 'var(--ab-muted)', action: '查看' },
 } as const;
 </script>
 
@@ -32,6 +34,12 @@ const META = {
           >
           <span v-else-if="it.kind === 'review'" class="muted">
             · {{ it.proposedBy ? `${it.proposedBy} 提议` : '你的草稿' }}
+          </span>
+          <span v-else-if="it.kind === 'subtask'" class="muted">
+            · {{ it.parentTitle }} 的子任务，{{ it.proposedBy ?? '你' }} 拆的
+          </span>
+          <span v-else-if="it.kind === 'paused'" class="muted">
+            · 在等子任务超过一天了，{{ it.agentName }} 的租约一直暂停
           </span>
           <span v-else-if="it.kind === 'lease'" class="muted">
             · {{ it.agentName }} 的租约剩 {{ leaseLeftMin(it.leaseExpiresAt) }} 分钟

@@ -1,4 +1,4 @@
-import type { TaskStatus } from '@ab/shared';
+import type { SubtaskMode, TaskStatus } from '@ab/shared';
 
 export type ProjectState = 'blocked' | 'review' | 'active' | 'idle' | 'paused';
 
@@ -29,7 +29,7 @@ export interface ProjectCard {
 }
 
 export interface AttentionItem {
-  kind: 'blocked' | 'review' | 'lease';
+  kind: 'blocked' | 'review' | 'subtask' | 'paused' | 'lease';
   taskId: string;
   code: string;
   projectId: string;
@@ -40,6 +40,7 @@ export interface AttentionItem {
   proposedBy: string | null;
   agentName: string | null;
   leaseExpiresAt: string | null;
+  parentTitle?: string | null;
 }
 
 export interface Overview {
@@ -69,13 +70,22 @@ export interface BoardEvent {
   at: string;
 }
 
-export type { TaskStatus };
+export type { SubtaskMode, TaskStatus };
 
 export interface TaskDto {
   id: string;
   code: string;
   projectId: string;
+  /** 父任务（这是子任务时） */
   parentId: string | null;
+  parentCode: string | null;
+  subNo: number | null;
+  /** 自动开始拆出来的 */
+  subAuto: boolean;
+  /** 从哪个任务引出的提议 */
+  originId: string | null;
+  /** 空 = 跟项目走 */
+  subtaskMode: SubtaskMode | null;
   title: string;
   description: string;
   acceptance: string;
@@ -94,6 +104,7 @@ export interface TaskDto {
     links?: string[];
     tests?: string;
     followups?: string[];
+    acceptanceResults?: { item: string; pass: boolean; note?: string }[];
   } | null;
   block: { reason: string; need: string } | null;
   createdBy: { type: 'human' | 'agent'; agentId: string | null };
@@ -102,6 +113,10 @@ export interface TaskDto {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /** 列表里有：子任务计数 */
+  subtasks?: { total: number; done: number; open: number; review: number };
+  /** 在等子任务（等你分配或别的 agent 在做），租约暂停 */
+  paused?: boolean;
 }
 
 export interface EventDto {
@@ -135,4 +150,5 @@ export interface ProjectDto {
   summary: string;
   repoUrls: string[];
   status: 'active' | 'paused' | 'archived';
+  subtaskMode: SubtaskMode;
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { SUBTASK_MODE_LABELS, SUBTASK_MODES, type SubtaskMode } from '@ab/shared';
 import { ElMessage } from 'element-plus';
 import { computed, reactive, ref, watch } from 'vue';
 import { api, ApiError } from '@/api/http';
@@ -24,6 +25,8 @@ const form = reactive({
   description: '',
   acceptance: '',
   labels: [] as string[],
+  /** 空 = 跟项目走 */
+  subtaskMode: '' as SubtaskMode | '',
 });
 const busy = ref(false);
 const error = ref('');
@@ -48,9 +51,14 @@ watch(
       description: t?.description ?? '',
       acceptance: t?.acceptance ?? '',
       labels: [...(t?.labels ?? [])],
+      subtaskMode: t?.subtaskMode ?? '',
     });
   },
   { immediate: true },
+);
+
+const projectMode = computed(
+  () => projectList.value.find((p) => p.id === form.projectId)?.subtaskMode ?? 'review',
 );
 
 /** 指派只列有这个项目权限、没停用的 agent。 */
@@ -72,6 +80,7 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
     description: form.description,
     acceptance: form.acceptance,
     labels: form.labels,
+    ...(props.task?.parentId ? {} : { subtaskMode: form.subtaskMode || null }),
   };
   try {
     const res = isEdit.value
@@ -156,6 +165,19 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
           type="textarea"
           :autosize="{ minRows: 2, maxRows: 8 }"
         />
+      </el-form-item>
+      <el-form-item v-if="!task?.parentId" label="agent 拆子任务">
+        <el-radio-group v-model="form.subtaskMode" size="small" data-test="f-subtask-mode">
+          <el-radio-button value=""
+            >跟项目（{{ SUBTASK_MODE_LABELS[projectMode] }}）</el-radio-button
+          >
+          <el-radio-button v-for="m in SUBTASK_MODES" :key="m" :value="m">{{
+            SUBTASK_MODE_LABELS[m]
+          }}</el-radio-button>
+        </el-radio-group>
+        <div class="hint">
+          自动开始：agent 拆的子任务直接归它做。等我分配：子任务进审核队列，你批准时决定交给谁。
+        </div>
       </el-form-item>
       <el-form-item label="标签">
         <el-select
