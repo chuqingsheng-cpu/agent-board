@@ -18,6 +18,7 @@ onUnmounted(off);
 const KINDS = [
   { value: 'claude-code', label: 'Claude Code', tab: 'Claude Code' },
   { value: 'codex', label: 'Codex', tab: 'Codex' },
+  { value: 'antigravity', label: 'Antigravity', tab: 'Antigravity' },
   { value: 'cursor', label: 'Cursor', tab: 'Cursor' },
   { value: 'custom', label: '其他 / 自己写的', tab: '命令行' },
 ] as const;

@@ -1,6 +1,15 @@
 # 放进仓库的 AGENTS.md（Claude Code 用 CLAUDE.md）
 
-把下面这段原样贴进要接公告板的仓库的 AGENTS.md 或 CLAUDE.md。网页“接入说明”页也能一键复制。
+把下面这段贴进规则文件。放全局文件就不用每个仓库写一遍；网页“接入说明”页也能一键复制。
+
+| 工具        | 全局（所有仓库）              | 只给一个仓库                             |
+| ----------- | ----------------------------- | ---------------------------------------- |
+| Claude Code | `~/.claude/CLAUDE.md`         | `CLAUDE.md`（可以只写一行 `@AGENTS.md`） |
+| Codex       | `~/.codex/AGENTS.md`          | `AGENTS.md`                              |
+| Antigravity | `~/.gemini/AGENTS.md`         | `AGENTS.md`                              |
+| Cursor      | Settings → Rules → User Rules | `AGENTS.md`                              |
+
+agent 连上公告板时也会自动收到这些规矩（MCP 握手说明），规则文件是多一层保险。
 
 ```markdown
 ## 任务公告板（必须遵守）
