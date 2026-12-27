@@ -13,7 +13,13 @@ import {
   Sse,
   UseGuards,
 } from '@nestjs/common';
-import { TASK_STATUSES, TransitionError, type TaskAction } from '@ab/shared';
+import {
+  SUBTASK_MODES,
+  SubtaskBody,
+  TASK_STATUSES,
+  TransitionError,
+  type TaskAction,
+} from '@ab/shared';
 import { interval, map, merge, type Observable } from 'rxjs';
 import { z } from 'zod';
 import { AgentsService, type AgentRow } from '../auth/agents.service';
@@ -25,16 +31,19 @@ import { EventBus } from '../events/event-bus';
 import { ProjectsService, projectDto } from '../projects/projects.service';
 import { eventDto, taskDto } from '../tasks/task.dto';
 import { TaskStore } from '../tasks/task.store';
-import { HUMAN, taskCode, type TaskRow } from '../tasks/task.types';
+import { SUB_COLUMNS } from '../tasks/task.queries';
+import { HUMAN, codeOf, type TaskRow } from '../tasks/task.types';
 import { OverviewService } from './overview.service';
 
 const uuid = z.string().uuid();
 const priority = z.enum(['P0', 'P1', 'P2']);
+const subtaskMode = z.enum(SUBTASK_MODES);
 
 const ProjectCreate = z.object({
   name: z.string().trim().min(1).max(50),
   summary: z.string().max(200).optional(),
   repoUrls: z.array(z.string().max(300)).max(10).optional(),
+  subtaskMode: subtaskMode.optional(),
 });
 const ProjectPatch = ProjectCreate.partial().extend({
   status: z.enum(['active', 'paused', 'archived']).optional(),
@@ -56,6 +65,8 @@ const TaskFields = {
   priority: priority.optional(),
   labels: z.array(z.string().trim().min(1).max(30)).max(10).optional(),
   assigneeAgentId: uuid.nullable().optional(),
+  /** 空 = 跟项目走 */
+  subtaskMode: subtaskMode.nullable().optional(),
 };
 const TaskCreate = z.object({
   projectId: uuid,
@@ -74,6 +85,7 @@ const HUMAN_ACTIONS = [
   'take_back',
   'resume',
   'reopen',
+  'finish',
   'cancel',
 ] as const satisfies readonly TaskAction[];
 const ActionBody = z.object({
@@ -82,7 +94,7 @@ const ActionBody = z.object({
   assigneeAgentId: uuid.nullable().optional(),
 });
 /** 退回和重开要写意见：意见会交给 agent。 */
-const NEEDS_MESSAGE: TaskAction[] = ['reject', 'reopen'];
+const NEEDS_MESSAGE: TaskAction[] = ['reject', 'reopen', 'finish'];
 
 /** 网页（你）用的接口，都要登录。 */
 @Controller('api/admin')
@@ -138,12 +150,14 @@ export class AdminController {
       message: string | null;
       task_id: string;
       seq: string | number;
+      parent_seq: string | number | null;
+      sub_no: number | null;
       title: string;
       project_id: string;
       agent_name: string | null;
     }>(
       `SELECT e.id, e.at, e.type, e.actor_type, e.actor_id, e.message,
-              t.id AS task_id, t.seq, t.title, t.project_id, a.name AS agent_name
+              t.id AS task_id, t.seq, t.parent_seq, t.sub_no, t.title, t.project_id, a.name AS agent_name
          FROM ab_task_events e
          JOIN ab_tasks t ON t.id = e.task_id
          LEFT JOIN ab_agents a ON a.id::text = e.actor_id
@@ -158,7 +172,7 @@ export class AdminController {
         kind: 'task',
         type: r.type,
         taskId: r.task_id,
-        taskCode: taskCode(r.seq),
+        taskCode: codeOf(r),
         taskTitle: r.title,
         projectId: r.project_id,
         agentId: r.actor_type === 'agent' ? (r.actor_id ?? undefined) : undefined,
@@ -245,7 +259,7 @@ export class AdminController {
       .split(',')
       .filter((s) => (TASK_STATUSES as readonly string[]).includes(s));
     const rows = await this.db.query<TaskRow>(
-      `SELECT * FROM ab_tasks t
+      `SELECT t.*, ${SUB_COLUMNS} FROM ab_tasks t
         WHERE ($1::uuid IS NULL OR t.project_id = $1)
           AND (cardinality($2::text[]) = 0 OR t.status = ANY ($2::text[]))
         ORDER BY array_position(ARRAY['P0','P1','P2'], t.priority), t.updated_at DESC
@@ -259,22 +273,30 @@ export class AdminController {
   @Get('review')
   async review() {
     const rows = await this.db.query<
-      TaskRow & { project_name: string; creator_name: string | null; parent_seq: number | null }
+      TaskRow & {
+        project_name: string;
+        creator_name: string | null;
+        origin_seq: number | null;
+        parent_title: string | null;
+      }
     >(
-      `SELECT t.*, p.name AS project_name, c.name AS creator_name, par.seq AS parent_seq
+      `SELECT t.*, p.name AS project_name, c.name AS creator_name, o.seq AS origin_seq,
+              par.title AS parent_title
          FROM ab_tasks t
          JOIN ab_projects p ON p.id = t.project_id AND p.status <> 'archived'
          LEFT JOIN ab_agents c ON c.id = t.created_by_agent_id
+         LEFT JOIN ab_tasks o ON o.id = t.origin_task_id
          LEFT JOIN ab_tasks par ON par.id = t.parent_id
         WHERE t.status = 'review'
-        ORDER BY p.created_at, t.created_at`,
+        ORDER BY p.created_at, COALESCE(t.parent_seq, t.seq), COALESCE(t.sub_no, 0)`,
     );
     return {
       tasks: rows.map((t) => ({
         ...taskDto(t),
         projectName: t.project_name,
         proposedBy: t.creator_name,
-        parentCode: t.parent_seq ? taskCode(t.parent_seq) : null,
+        originCode: t.origin_seq ? codeOf({ seq: t.origin_seq }) : null,
+        parentTitle: t.parent_title,
       })),
     };
   }
@@ -282,8 +304,17 @@ export class AdminController {
   @Get('tasks/:id')
   async getTask(@Param('id') id: string) {
     const t = await this.mustGet(id);
-    const events = await this.store.events(id);
-    return { task: taskDto(t), events: events.map(eventDto) };
+    const [events, subs, mode] = await Promise.all([
+      this.store.events(id),
+      t.parent_id ? Promise.resolve([]) : this.store.subtasks(id),
+      this.store.mode(t),
+    ]);
+    return {
+      task: taskDto(t),
+      subtaskMode: mode,
+      subtasks: subs.map(taskDto),
+      events: events.map(eventDto),
+    };
   }
 
   @Post('tasks')
@@ -298,9 +329,20 @@ export class AdminController {
         priority: b.priority,
         labels: b.labels,
         assigneeAgentId: b.assigneeAgentId,
+        subtaskMode: b.subtaskMode,
       },
       b.mode,
     );
+    return { task: taskDto(t) };
+  }
+
+  /** 你在一个任务下加子任务：直接可领取。 */
+  @Post('tasks/:id/subtasks')
+  async createSubtask(@Param('id') id: string, @Body() body: unknown) {
+    const b = SubtaskBody.extend({ assigneeAgentId: uuid.nullable().optional() }).parse(body);
+    await this.mustGet(id);
+    let t = await this.store.createSubtask(id, HUMAN, b);
+    if (b.assigneeAgentId) t = await this.store.edit(t.id, { assigneeAgentId: b.assigneeAgentId });
     return { task: taskDto(t) };
   }
 
@@ -316,6 +358,7 @@ export class AdminController {
         priority: b.priority,
         labels: b.labels,
         assigneeAgentId: b.assigneeAgentId,
+        subtaskMode: b.subtaskMode,
       },
       b.expectedVersion,
     );

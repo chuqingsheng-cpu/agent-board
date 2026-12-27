@@ -60,6 +60,7 @@ export class McpController {
       release: (t, r) => s.release(a, t, r),
       comment: (t, b) => s.comment(a, t, { body: b }),
       propose: (b) => s.propose(a, b),
+      createSubtask: (p, b) => s.createSubtask(a, p, b),
     };
     const wrapped = Object.entries(raw).map(([k, fn]) => [
       k,

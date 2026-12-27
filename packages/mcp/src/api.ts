@@ -18,7 +18,10 @@ export interface Task {
   id: string;
   code: string;
   projectId: string;
+  /** 父任务（这是子任务时） */
   parentId: string | null;
+  parentCode?: string | null;
+  subAuto?: boolean;
   title: string;
   description: string;
   acceptance: string;
@@ -34,6 +37,10 @@ export interface Task {
   block: { reason: string; need: string } | null;
   createdBy: { type: 'human' | 'agent'; agentId: string | null };
   updatedAt: string;
+  /** 子任务计数（列表里有） */
+  subtasks?: { total: number; done: number; open: number; review: number };
+  /** 在等子任务（等人分配或别的 agent 在做），租约暂停 */
+  paused?: boolean;
   /** 只在 list 里有：你提议的任务被退回时的意见 */
   reviewNote?: string | null;
 }
@@ -53,6 +60,18 @@ export interface CompleteInput {
   links?: string[];
   tests?: string;
   followups?: string[];
+  /** 逐条验收结果，子任务必填 */
+  acceptanceResults?: { item: string; pass: boolean; note?: string }[];
+}
+
+export type SubtaskMode = 'off' | 'auto' | 'review';
+
+export interface SubtaskInput {
+  title: string;
+  requirements: string;
+  acceptance: string[];
+  priority?: 'P0' | 'P1' | 'P2';
+  labels?: string[];
 }
 
 export interface ProposeInput {
@@ -75,7 +94,13 @@ export interface BoardApi {
     project: Project | null;
     tasks: Task[];
   }>;
-  getTask(task: string): Promise<{ task: Task; project: Project; events: TaskEvent[] }>;
+  getTask(task: string): Promise<{
+    task: Task;
+    project: Project;
+    events: TaskEvent[];
+    subtaskMode?: SubtaskMode;
+    subtasks?: Task[];
+  }>;
   claim(task: string): Promise<{ task: Task }>;
   progress(task: string, body: { message: string; percent?: number }): Promise<{ task: Task }>;
   complete(task: string, body: CompleteInput): Promise<{ task: Task; proposed: Task[] }>;
@@ -83,6 +108,10 @@ export interface BoardApi {
   release(task: string, reason?: string): Promise<{ task: Task }>;
   comment(task: string, body: string): Promise<{ ok: true }>;
   propose(body: ProposeInput): Promise<{ task: Task }>;
+  createSubtask(
+    parent: string,
+    body: SubtaskInput,
+  ): Promise<{ task: Task; mode: 'auto' | 'review' }>;
 }
 
 /** 接口报错：带状态码、错误码；找不到项目时带上你能进的项目列表。 */

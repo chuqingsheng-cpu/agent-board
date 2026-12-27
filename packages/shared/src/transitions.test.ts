@@ -18,6 +18,8 @@ const EXPECTED = new Set([
   'human:take_back:in_progress->ready',
   'human:resume:blocked->ready',
   'human:reopen:done->ready',
+  'human:finish:in_progress->done',
+  'human:finish:blocked->done',
   'human:cancel:draft->cancelled',
   'human:cancel:review->cancelled',
   'human:cancel:ready->cancelled',

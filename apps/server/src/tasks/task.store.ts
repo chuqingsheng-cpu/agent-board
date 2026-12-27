@@ -1,8 +1,11 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   LEASE_MINUTES,
+  MAX_SUBTASKS,
   TransitionError,
   resolveTransition,
+  type SubtaskInput,
+  type SubtaskMode,
   type TaskAction,
   type TaskStatus,
 } from '@ab/shared';
@@ -17,8 +20,21 @@ import {
   type NewTask,
   type TaskEventRow,
   type TaskRow,
-  taskCode,
+  codeOf,
 } from './task.types';
+
+/** 还没了结的子任务状态：父任务要等它们完成或取消。 */
+const OPEN_SUB = "('review','ready','in_progress','blocked')";
+
+/**
+ * 父任务（root）在“等子任务”：有子任务等你分配、可领取（不是自动开始的）、或在别的 agent 手上。
+ * 这时领着父任务的 agent 没东西可报，它的租约暂停，不会被收回。
+ */
+export const pausedSql = (root: string) => `EXISTS (
+  SELECT 1 FROM ab_tasks ps WHERE ps.parent_id = ${root}.id AND (
+    ps.status = 'review'
+    OR (ps.status = 'ready' AND NOT ps.sub_auto)
+    OR (ps.status IN ('in_progress','blocked') AND ps.claimed_by_agent_id IS DISTINCT FROM ${root}.claimed_by_agent_id)))`;
 
 export interface ActOptions {
   message?: string;
@@ -44,6 +60,7 @@ export interface TaskEdit {
   priority?: 'P0' | 'P1' | 'P2';
   labels?: string[];
   assigneeAgentId?: string | null;
+  subtaskMode?: SubtaskMode | null;
 }
 
 const EDIT_COLUMNS: Record<keyof TaskEdit, [string, string]> = {
@@ -53,6 +70,7 @@ const EDIT_COLUMNS: Record<keyof TaskEdit, [string, string]> = {
   priority: ['priority', '优先级'],
   labels: ['labels', '标签'],
   assigneeAgentId: ['assignee_agent_id', '指派'],
+  subtaskMode: ['subtask_mode', '子任务模式'],
 };
 
 /**
@@ -93,10 +111,39 @@ export class TaskStore {
     const s = ref.trim();
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s))
       return this.get(s);
+    const sub = /^(?:t-?)?(\d{1,12})-(\d{1,3})$/i.exec(s);
+    if (sub) {
+      const [t] = await this.db.query<TaskRow>(
+        'SELECT * FROM ab_tasks WHERE parent_seq = $1 AND sub_no = $2',
+        [sub[1], Number(sub[2])],
+      );
+      return t ?? null;
+    }
     const m = /^(?:t-?)?(\d{1,12})$/i.exec(s);
     if (!m) return null;
     const [t] = await this.db.query<TaskRow>('SELECT * FROM ab_tasks WHERE seq = $1', [m[1]]);
     return t ?? null;
+  }
+
+  /** 一个任务的子任务，按编号排。 */
+  subtasks(parentId: string): Promise<TaskRow[]> {
+    return this.db.query<TaskRow>('SELECT * FROM ab_tasks WHERE parent_id = $1 ORDER BY sub_no', [
+      parentId,
+    ]);
+  }
+
+  /** 任务的子任务模式：任务上没设就跟项目走。 */
+  mode(t: TaskRow): Promise<SubtaskMode> {
+    return this.effectiveMode(this.db, t);
+  }
+
+  async effectiveMode(q: Queryable, t: TaskRow): Promise<SubtaskMode> {
+    if (t.subtask_mode) return t.subtask_mode;
+    const [p] = await q.query<{ subtask_mode: SubtaskMode }>(
+      'SELECT subtask_mode FROM ab_projects WHERE id = $1',
+      [t.project_id],
+    );
+    return p?.subtask_mode ?? 'review';
   }
 
   events(taskId: string): Promise<TaskEventRow[]> {
@@ -148,6 +195,108 @@ export class TaskStore {
     });
   }
 
+  // ---------- 子任务 ----------
+
+  /**
+   * 拆子任务。agent：只能在自己正领着的任务里拆，按任务的模式自动开始（直接归它、进行中）或等你分配（待审核）。
+   * 你（human）：在没完结的任务下加，直接可领取。只拆一层，每个父任务最多 MAX_SUBTASKS 个。
+   */
+  createSubtask(parentId: string, actor: Actor, input: SubtaskInput): Promise<TaskRow> {
+    return this.run(async (q) => {
+      const parent = await this.getIn(q, parentId);
+      if (!parent) throw new TransitionError('父任务不存在', 'not_found');
+      if (parent.parent_id) throw new TransitionError('子任务不能再拆子任务', 'not_allowed');
+      const agentId = actor.type === 'agent' ? actor.agentId! : null;
+      let mode: SubtaskMode | 'human' = 'human';
+      if (agentId) {
+        await this.activeAgent(q, agentId);
+        if (parent.status !== 'in_progress' || parent.claimed_by_agent_id !== agentId) {
+          throw new TransitionError('只能在你正领着的任务里拆子任务', 'not_owner');
+        }
+        mode = await this.effectiveMode(q, parent);
+        if (mode === 'off') {
+          throw new TransitionError(
+            '这个任务不允许拆子任务，请在完成报告里写建议的后续任务',
+            'not_allowed',
+          );
+        }
+      } else if (parent.status === 'done' || parent.status === 'cancelled') {
+        throw new TransitionError('已完成或已取消的任务不能再加子任务', 'not_allowed');
+      }
+      const [{ n }] = await q.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM ab_tasks WHERE parent_id = $1',
+        [parent.id],
+      );
+      if (n >= MAX_SUBTASKS) {
+        throw new TransitionError(`每个任务最多 ${MAX_SUBTASKS} 个子任务`, 'not_allowed');
+      }
+      const auto = mode === 'auto';
+      const status: TaskStatus = auto ? 'in_progress' : mode === 'review' ? 'review' : 'ready';
+      let t: TaskRow;
+      try {
+        [t] = await q.query<TaskRow>(
+          `INSERT INTO ab_tasks (project_id, parent_id, parent_seq, sub_no, sub_auto, title, description_md,
+                                 acceptance_md, status, priority, labels, assignee_agent_id,
+                                 claimed_by_agent_id, claimed_at, lease_expires_at, progress_pct,
+                                 created_by_type, created_by_agent_id, approved_at)
+           VALUES ($1, $2, $3,
+                   (SELECT COALESCE(max(sub_no), 0) + 1 FROM ab_tasks WHERE parent_id = $2),
+                   $4, $5, $6, $7, $8, $9, $10, $11,
+                   CASE WHEN $4 THEN $11::uuid END,
+                   CASE WHEN $4 THEN now() END,
+                   CASE WHEN $4 THEN now() + make_interval(mins => $12::int) END,
+                   CASE WHEN $4 THEN 0 END,
+                   $13, $14, CASE WHEN $8 = 'review' THEN NULL ELSE now() END)
+           RETURNING *`,
+          [
+            parent.project_id,
+            parent.id,
+            parent.seq,
+            auto,
+            input.title.trim(),
+            input.requirements.trim(),
+            input.acceptance.map((x) => x.trim()).join('\n'),
+            status,
+            input.priority ?? parent.priority,
+            input.labels ?? parent.labels,
+            auto ? agentId : null,
+            LEASE_MINUTES,
+            agentId ? 'agent' : 'human',
+            agentId,
+          ],
+        );
+      } catch (e) {
+        if (/ab_tasks_parent_sub|duplicate key|23505/.test(String((e as Error).message))) {
+          throw raced();
+        }
+        throw e;
+      }
+      const code = codeOf(t);
+      const how = auto ? '自动开始' : mode === 'review' ? '等你分配' : '直接可领取';
+      await this.event(q, t.id, actor, 'subtask_created', null, status, `拆成子任务（${how}）`, {
+        parentId: parent.id,
+      });
+      await this.event(
+        q,
+        parent.id,
+        actor,
+        'subtask',
+        null,
+        null,
+        `拆出子任务 ${code}：${t.title}`,
+        {
+          subtaskId: t.id,
+          mode: auto ? 'auto' : mode,
+        },
+      );
+      if (agentId) {
+        await this.touchAgent(q, agentId);
+        await this.renewFamily(q, parent.id, agentId);
+      }
+      return t;
+    });
+  }
+
   // ---------- agent：领取、进度 ----------
 
   /** 原子领取：只有状态是可领取、项目在进行中、没指派或指派给自己、有项目权限时才成功。 */
@@ -165,6 +314,9 @@ export class TaskStore {
             AND p.id = t.project_id AND p.status = 'active'
             AND a.id = $2 AND t.project_id = ANY (a.project_ids)
             AND (t.assignee_agent_id IS NULL OR t.assignee_agent_id = $2)
+            AND (NOT t.sub_auto OR EXISTS (
+                  SELECT 1 FROM ab_tasks par WHERE par.id = t.parent_id
+                     AND par.status = 'in_progress' AND par.claimed_by_agent_id = $2))
         RETURNING t.*`,
         [taskId, agentId, LEASE_MINUTES],
       );
@@ -179,6 +331,28 @@ export class TaskStore {
         'in_progress',
         '领取任务',
       );
+      // 接手父任务时，之前被收回的自动开始子任务一起归它
+      const subs = await q.query<{ id: string }>(
+        `UPDATE ab_tasks
+            SET status = 'in_progress', claimed_by_agent_id = $2, assignee_agent_id = $2, claimed_at = now(),
+                lease_expires_at = now() + make_interval(mins => $3::int), progress_pct = 0,
+                last_progress_msg = NULL, version = version + 1, updated_at = now()
+          WHERE parent_id = $1 AND sub_auto AND status = 'ready'
+        RETURNING id`,
+        [taskId, agentId, LEASE_MINUTES],
+      );
+      for (const r of subs) {
+        await this.event(
+          q,
+          r.id,
+          { type: 'agent', agentId },
+          'claim',
+          'ready',
+          'in_progress',
+          '接手父任务，自动开始的子任务一起归它',
+        );
+      }
+      if (t.parent_id) await this.bumpParent(q, t.parent_id);
       return t;
     });
   }
@@ -201,6 +375,7 @@ export class TaskStore {
       );
       if (!t) throw await this.ownershipError(q, taskId);
       await this.touchAgent(q, agentId);
+      await this.renewFamily(q, t.parent_id ?? t.id, agentId);
       await this.event(
         q,
         taskId,
@@ -225,6 +400,11 @@ export class TaskStore {
     return this.run(async (q) => {
       const cur = await this.getIn(q, taskId);
       if (!cur) throw new TransitionError('任务不存在', 'not_found');
+      // 驳回子任务就是取消它，不回草稿
+      if (action === 'reject' && cur.parent_id) {
+        action = 'cancel';
+        opts = { ...opts, message: `驳回：${opts.message ?? ''}`.trim() };
+      }
       if (opts.expectedVersion !== undefined && opts.expectedVersion !== cur.version) {
         throw new TransitionError('任务已被别人改过，请刷新后再试', 'conflict');
       }
@@ -234,6 +414,16 @@ export class TaskStore {
         if (cur.claimed_by_agent_id !== actor.agentId) {
           throw new TransitionError('只有领取这个任务的 agent 能改它', 'not_owner');
         }
+      }
+      if (action === 'complete') await this.assertCanComplete(q, cur, opts.report);
+      if (action === 'cancel' || action === 'finish') {
+        await this.closeSubtasks(
+          q,
+          cur,
+          action === 'cancel'
+            ? '父任务取消，子任务一起取消'
+            : '父任务被你标为完成，没做完的子任务一起取消',
+        );
       }
       const set = this.patchFor(action, cur, opts);
       const cols = Object.keys(set);
@@ -246,6 +436,9 @@ export class TaskStore {
       );
       if (!t) throw raced();
       if (actor.type === 'agent') await this.touchAgent(q, actor.agentId!);
+      if (t.parent_id) {
+        await this.bumpParent(q, t.parent_id);
+      }
       await this.event(
         q,
         taskId,
@@ -260,6 +453,24 @@ export class TaskStore {
           ...(action === 'reopen' && cur.report ? { previousReport: cur.report } : {}),
         },
       );
+      if (t.parent_id && (action === 'complete' || action === 'cancel')) {
+        const what =
+          action === 'complete' ? '完成' : opts.message?.startsWith('驳回') ? '驳回' : '取消';
+        const why =
+          action === 'cancel' && opts.message ? `：${opts.message.replace(/^驳回：?/, '')}` : '';
+        await this.event(
+          q,
+          t.parent_id,
+          actor,
+          'subtask',
+          null,
+          null,
+          `${what}子任务 ${codeOf(t)}${why}`,
+          {
+            subtaskId: t.id,
+          },
+        );
+      }
       return t;
     });
   }
@@ -315,8 +526,12 @@ export class TaskStore {
         `WITH exp AS (
            SELECT t.id, t.claimed_by_agent_id AS agent
              FROM ab_tasks t
+             JOIN ab_tasks root ON root.id = COALESCE(t.parent_id, t.id)
             WHERE t.status = 'in_progress' AND t.lease_expires_at <= $1
-            FOR UPDATE SKIP LOCKED)
+              -- 父任务在等子任务（等你分配、别的 agent 在做）时，领着它的 agent 不算断线
+              AND NOT (t.claimed_by_agent_id IS NOT DISTINCT FROM root.claimed_by_agent_id
+                       AND root.status = 'in_progress' AND ${pausedSql('root')})
+            FOR UPDATE OF t SKIP LOCKED)
          UPDATE ab_tasks t
             SET status = 'ready', claimed_by_agent_id = NULL, claimed_at = NULL,
                 lease_expires_at = NULL, progress_pct = NULL, last_progress_msg = NULL,
@@ -366,6 +581,18 @@ export class TaskStore {
           progress_pct: 100,
         };
       }
+      case 'finish': {
+        if (!o.message?.trim()) throw new TransitionError('强制完成要写一句说明', 'invalid');
+        return {
+          report: JSON.stringify({
+            summary: o.message.trim(),
+            details: '你在网页上直接标为完成。',
+          }),
+          done_at: new Date(),
+          lease_expires_at: null,
+          progress_pct: 100,
+        };
+      }
       case 'block': {
         if (!o.block?.reason?.trim() || !o.block?.need?.trim()) {
           throw new TransitionError('受阻要写明原因和需要什么', 'invalid');
@@ -402,13 +629,13 @@ export class TaskStore {
   ): Promise<TaskRow> {
     if (!i.title?.trim()) throw new TransitionError('标题不能为空', 'invalid');
     const [t] = await q.query<TaskRow>(
-      `INSERT INTO ab_tasks (project_id, parent_id, title, description_md, acceptance_md, status,
+      `INSERT INTO ab_tasks (project_id, origin_task_id, title, description_md, acceptance_md, status,
                              priority, labels, assignee_agent_id, created_by_type, created_by_agent_id,
-                             approved_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, CASE WHEN $6 = 'ready' THEN now() END) RETURNING *`,
+                             approved_at, subtask_mode)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, CASE WHEN $6 = 'ready' THEN now() END, $12) RETURNING *`,
       [
         i.projectId,
-        i.parentId ?? null,
+        i.originId ?? null,
         i.title.trim(),
         i.descriptionMd ?? '',
         i.acceptanceMd ?? '',
@@ -418,9 +645,65 @@ export class TaskStore {
         i.assigneeAgentId ?? null,
         by,
         agentId,
+        i.subtaskMode ?? null,
       ],
     );
     return t;
+  }
+
+  /** 父任务交报告前：子任务要都完成或取消；子任务交报告要逐条写验收结果。 */
+  private async assertCanComplete(q: Queryable, cur: TaskRow, report?: CompletionReport) {
+    const open = await q.query<TaskRow>(
+      `SELECT * FROM ab_tasks WHERE parent_id = $1 AND status IN ${OPEN_SUB} ORDER BY sub_no`,
+      [cur.id],
+    );
+    if (open.length) {
+      const list = open.map((x) => `${codeOf(x)} ${STATUS_TEXT[x.status]}`).join('、');
+      throw new TransitionError(
+        `还有 ${open.length} 个子任务没完成（${list}），完成或取消后再交`,
+        'not_allowed',
+      );
+    }
+    if (cur.parent_id && cur.acceptance_md.trim() && !report?.acceptanceResults?.length) {
+      throw new TransitionError('子任务交报告要逐条写验收结果（acceptance_results）', 'invalid');
+    }
+  }
+
+  /** 父任务取消或被你标为完成时，没了结的子任务一起取消。 */
+  private async closeSubtasks(q: Queryable, parent: TaskRow, message: string) {
+    const rows = await q.query<{ id: string; from: TaskStatus }>(
+      `WITH c AS (SELECT id, status FROM ab_tasks WHERE parent_id = $1 AND status IN ${OPEN_SUB})
+       UPDATE ab_tasks t
+          SET status = 'cancelled', claimed_by_agent_id = NULL, claimed_at = NULL, lease_expires_at = NULL,
+              progress_pct = NULL, last_progress_msg = NULL, version = t.version + 1, updated_at = now()
+         FROM c WHERE t.id = c.id
+       RETURNING t.id, c.status AS "from"`,
+      [parent.id],
+    );
+    for (const r of rows) {
+      await this.event(q, r.id, { type: 'human' }, 'cancel', r.from, 'cancelled', message);
+    }
+  }
+
+  /**
+   * 同一个 agent 手上同一家族（父任务和它的子任务）的进行中任务一起续约：
+   * 做子任务时父任务不会被收回，自动开始还没动手的子任务也不会。
+   */
+  private renewFamily(q: Queryable, rootId: string, agentId: string) {
+    return q.query(
+      `UPDATE ab_tasks SET lease_expires_at = now() + make_interval(mins => $3::int)
+        WHERE (id = $1 OR parent_id = $1) AND status = 'in_progress' AND claimed_by_agent_id = $2`,
+      [rootId, agentId, LEASE_MINUTES],
+    );
+  }
+
+  /** 子任务状态变了：父任务（和同一个 agent 手上的兄弟）重新开始算租约。 */
+  private async bumpParent(q: Queryable, parentId: string) {
+    const [p] = await q.query<{ claimed_by_agent_id: string | null }>(
+      "SELECT claimed_by_agent_id FROM ab_tasks WHERE id = $1 AND status = 'in_progress'",
+      [parentId],
+    );
+    if (p?.claimed_by_agent_id) await this.renewFamily(q, parentId, p.claimed_by_agent_id);
   }
 
   private async event(
@@ -436,13 +719,15 @@ export class TaskStore {
     const [row] = await q.query<{
       project_id: string;
       seq: number;
+      parent_seq: number | null;
+      sub_no: number | null;
       title: string;
       agent_name: string | null;
     }>(
       `WITH ins AS (
          INSERT INTO ab_task_events (task_id, actor_type, actor_id, type, from_status, to_status, message, payload)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING task_id, actor_id)
-       SELECT t.project_id, t.seq, t.title, a.name AS agent_name
+       SELECT t.project_id, t.seq, t.parent_seq, t.sub_no, t.title, a.name AS agent_name
          FROM ins JOIN ab_tasks t ON t.id = ins.task_id
          LEFT JOIN ab_agents a ON a.id::text = ins.actor_id`,
       [
@@ -460,7 +745,7 @@ export class TaskStore {
       kind: 'task',
       type,
       taskId,
-      taskCode: row ? taskCode(row.seq) : undefined,
+      taskCode: row ? codeOf(row) : undefined,
       taskTitle: row?.title,
       projectId: row?.project_id,
       agentId: actor.agentId,
@@ -500,8 +785,9 @@ export class TaskStore {
       assignee_agent_id: string | null;
       pstatus: string;
       allowed: boolean;
+      sub_auto: boolean;
     }>(
-      `SELECT t.status, t.assignee_agent_id, p.status AS pstatus,
+      `SELECT t.status, t.assignee_agent_id, p.status AS pstatus, t.sub_auto,
               COALESCE(t.project_id = ANY (a.project_ids), false) AS allowed
          FROM ab_tasks t
          JOIN ab_projects p ON p.id = t.project_id
@@ -515,6 +801,9 @@ export class TaskStore {
       return new TransitionError('项目已暂停或归档，不能领取', 'not_allowed');
     if (r.status !== 'ready')
       return new TransitionError(`任务现在是 ${r.status}，不能领取`, 'conflict');
+    if (r.sub_auto) {
+      return new TransitionError('这是自动开始的子任务，只归领着父任务的 agent', 'not_allowed');
+    }
     return new TransitionError('任务已指派给别的 agent', 'not_allowed');
   }
 
@@ -542,7 +831,18 @@ function defaultMessage(action: TaskAction): string {
       lease_expired: '租约过期',
       resume: '已处理，恢复',
       reopen: '重开',
+      finish: '你直接标为完成',
       cancel: '取消任务',
     } satisfies Record<TaskAction, string>
   )[action];
 }
+
+const STATUS_TEXT: Record<TaskStatus, string> = {
+  draft: '草稿',
+  review: '等你分配',
+  ready: '可领取',
+  in_progress: '进行中',
+  blocked: '受阻',
+  done: '已完成',
+  cancelled: '已取消',
+};

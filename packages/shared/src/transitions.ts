@@ -18,6 +18,7 @@ export type TaskAction =
   | 'lease_expired' // 进行中 → 可领取（系统）
   | 'resume' // 受阻 → 可领取
   | 'reopen' // 已完成 → 可领取
+  | 'finish' // 进行中/受阻 → 已完成（你强制完成，没做完的子任务一起取消）
   | 'cancel'; // 草稿/待审核/可领取/进行中/受阻 → 已取消
 
 export interface TransitionRule {
@@ -40,6 +41,7 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { action: 'take_back', actor: 'human', from: ['in_progress'], to: 'ready' },
   { action: 'resume', actor: 'human', from: ['blocked'], to: 'ready' },
   { action: 'reopen', actor: 'human', from: ['done'], to: 'ready' },
+  { action: 'finish', actor: 'human', from: ['in_progress', 'blocked'], to: 'done' },
   {
     action: 'cancel',
     actor: 'human',

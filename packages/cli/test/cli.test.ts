@@ -42,6 +42,10 @@ function fakeApi(over: Partial<BoardApi> = {}) {
     release: vi.fn(async () => ({ task: task() })),
     comment: vi.fn(async () => ({ ok: true as const })),
     propose: vi.fn(async () => ({ task: task({ code: 'T-0050', status: 'review' }) })),
+    createSubtask: vi.fn(async () => ({
+      task: task({ code: 'T-0042-1', status: 'in_progress' }),
+      mode: 'auto' as const,
+    })),
     ...over,
   } satisfies BoardApi;
 }
@@ -114,8 +118,52 @@ describe('board', () => {
       links: ['https://github.com/me/workflow/pull/9'],
       tests: '12 个通过',
       followups: ['补文档'],
+      acceptanceResults: undefined,
     });
     expect(r.out).toContain('后续任务已提交审核：T-0043');
+  });
+
+  it('sub 拆子任务；done 用 --pass / --fail 写逐条验收结果', async () => {
+    const s = await run([
+      'sub',
+      'T-0042',
+      '起',
+      '服务',
+      '--req',
+      '起一个 HTTP 服务',
+      '--acc',
+      '能访问',
+      '--acc',
+      '测试通过',
+    ]);
+    expect(s.api.createSubtask).toHaveBeenCalledWith('T-0042', {
+      title: '起 服务',
+      requirements: '起一个 HTTP 服务',
+      acceptance: ['能访问', '测试通过'],
+      priority: undefined,
+    });
+    expect(s.out).toBe('T-0042-1 已创建，已归你，状态进行中');
+    expect((await run(['sub', 'T-0042', '起服务', '--req', 'x'])).code).toBe(2);
+
+    const d = await run([
+      'done',
+      'T-0042-1',
+      '--summary',
+      '好了',
+      '--pass',
+      '能访问',
+      '--fail',
+      '测试通过|CI 还没跑完',
+    ]);
+    expect(d.api.complete).toHaveBeenCalledWith(
+      'T-0042-1',
+      expect.objectContaining({
+        acceptanceResults: [
+          { item: '能访问', pass: true },
+          { item: '测试通过', pass: false, note: 'CI 还没跑完' },
+        ],
+      }),
+    );
   });
 
   it('缺参数时提示用法，退出码 2', async () => {

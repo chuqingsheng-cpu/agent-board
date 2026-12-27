@@ -5,6 +5,7 @@ import {
   CompleteBody,
   ProgressBody,
   ProposeBody,
+  SubtaskBody,
   TransitionError,
 } from '@ab/shared';
 import type { AgentRow } from '../auth/agents.service';
@@ -65,7 +66,14 @@ export class AgentService {
       this.projects.get(t.project_id),
       this.store.events(t.id),
     ]);
-    return { task: taskDto(t), project: projectDto(project), events: events.map(eventDto) };
+    const subs = t.parent_id ? [] : await this.store.subtasks(t.id);
+    return {
+      task: taskDto(t),
+      project: projectDto(project),
+      subtaskMode: await this.store.mode(t),
+      subtasks: subs.filter((x) => x.status !== 'draft').map(taskDto),
+      events: events.map(eventDto),
+    };
   }
 
   async claim(a: AgentRow, ref: string) {
@@ -89,7 +97,7 @@ export class AgentService {
       proposed.push(
         await this.store.proposeByAgent(a.id, {
           projectId: t.project_id,
-          parentId: t.id,
+          originId: t.id,
           title,
           descriptionMd: `来自 ${taskDto(t).code} 的完成报告。`,
         }),
@@ -117,6 +125,14 @@ export class AgentService {
     return { ok: true as const };
   }
 
+  /** 在自己领着的任务里拆子任务。返回子任务和这次按哪种模式处理的。 */
+  async createSubtask(a: AgentRow, parentRef: string, body: unknown) {
+    const b = SubtaskBody.parse(body);
+    const parent = await this.visibleTask(a, parentRef);
+    const t = await this.store.createSubtask(parent.id, agentActor(a.id), b);
+    return { task: taskDto(t), mode: t.sub_auto ? 'auto' : 'review' };
+  }
+
   async propose(a: AgentRow, body: unknown) {
     const b = ProposeBody.parse(body);
     const scope = await this.projects.byIds(a.project_ids);
@@ -134,7 +150,7 @@ export class AgentService {
       acceptanceMd: b.acceptance,
       priority: b.priority,
       labels: b.labels,
-      parentId: parent?.id,
+      originId: parent?.id,
     });
     return { task: taskDto(t) };
   }

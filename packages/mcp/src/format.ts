@@ -1,4 +1,10 @@
-import type { Project, Task, TaskEvent } from './api.js';
+import type { Project, SubtaskMode, Task, TaskEvent } from './api.js';
+
+export const MODE_LABEL: Record<SubtaskMode, string> = {
+  off: '不允许拆子任务',
+  auto: '自动开始（你拆的子任务直接归你做）',
+  review: '等人分配（你拆的子任务要人审核、分配后才能做）',
+};
 
 /** 给 agent 和命令行看的文本格式。 */
 export const STATUS_LABEL: Record<string, string> = {
@@ -23,15 +29,29 @@ export function taskLine(t: Task, me?: string) {
   if (t.status === 'in_progress' && t.lastProgress) bits.push(`— 最新进度：${t.lastProgress}`);
   if (t.status === 'blocked' && t.block) bits.push(`— 卡在：${t.block.reason}`);
   if (t.reviewNote) bits.push(`— 审核意见：${t.reviewNote}`);
+  if (t.parentCode) bits.push(`（${t.parentCode} 的子任务）`);
+  const s = t.subtasks;
+  if (s && s.total) {
+    let line = `— 子任务 ${s.done}/${s.total} 完成`;
+    if (t.status === 'in_progress' && !s.open) line += '，都了结了，可以交这个任务的报告';
+    else if (t.paused) line += '，在等人分配或别的 agent 做，租约暂停';
+    bits.push(line);
+  }
   return bits.join(' ');
 }
 
-export function taskFull(t: Task, project?: Project, events: TaskEvent[] = []) {
+export function taskFull(
+  t: Task,
+  project?: Project,
+  events: TaskEvent[] = [],
+  extra: { subtaskMode?: SubtaskMode; subtasks?: Task[] } = {},
+) {
   const lines = [
     `${t.code} ${t.title}`,
     `状态：${STATUS_LABEL[t.status] ?? t.status} · 优先级 ${t.priority}${project ? ` · 项目 ${project.name}` : ''}`,
     `id：${t.id}`,
   ];
+  if (t.parentCode) lines.push(`这是 ${t.parentCode} 的子任务。交报告时要逐条写验收结果。`);
   if (t.labels.length) lines.push(`标签：${t.labels.join('、')}`);
   if (t.leaseExpiresAt && t.status === 'in_progress')
     lines.push(`租约到：${t.leaseExpiresAt}（报进度会续约）`);
@@ -48,8 +68,18 @@ export function taskFull(t: Task, project?: Project, events: TaskEvent[] = []) {
     '## 验收标准',
     t.acceptance || '（没写）',
   );
+  if (!t.parentCode && extra.subtaskMode) {
+    lines.push('', '## 子任务', `模式：${MODE_LABEL[extra.subtaskMode]}`);
+    const subs = extra.subtasks ?? [];
+    if (subs.length) lines.push(...subs.map((x) => `- ${taskLine(x)}`));
+    else if (extra.subtaskMode !== 'off')
+      lines.push('还没有子任务。大任务可以用 create_subtask 先拆开，每个写清要求和验收标准。');
+  }
   const notes = events.filter(
-    (e) => e.message && ['comment', 'resume', 'reopen', 'reject'].includes(e.type),
+    (e) =>
+      e.message &&
+      (['comment', 'resume', 'reopen', 'reject'].includes(e.type) ||
+        (e.type === 'subtask' && e.actor.type === 'human')),
   );
   if (notes.length) {
     lines.push('', '## 人留下的话（最近的在后）');

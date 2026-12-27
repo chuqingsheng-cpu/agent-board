@@ -20,6 +20,19 @@ export const STATUS_LABELS: Record<TaskStatus, string> = {
   cancelled: '已取消',
 };
 
+/** 拆子任务的模式：不允许 / 自动开始（agent 自己做）/ 等我分配。 */
+export const SUBTASK_MODES = ['off', 'auto', 'review'] as const;
+export type SubtaskMode = (typeof SUBTASK_MODES)[number];
+export const SUBTASK_MODE_LABELS: Record<SubtaskMode, string> = {
+  off: '不允许',
+  auto: '自动开始',
+  review: '等我分配',
+};
+/** 每个父任务最多拆这么多子任务。 */
+export const MAX_SUBTASKS = 20;
+/** 父任务因为等子任务暂停计时超过这么多小时，提醒你看一眼。 */
+export const PAUSE_WARN_HOURS = 24;
+
 /** 领取后的租约时长（分钟），每次报进度续约。 */
 export const LEASE_MINUTES = 30;
 
