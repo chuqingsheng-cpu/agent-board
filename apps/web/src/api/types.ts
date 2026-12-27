@@ -176,3 +176,9 @@ export interface ProjectDto {
   status: 'active' | 'paused' | 'archived';
   subtaskMode: SubtaskMode;
 }
+
+/** 看板已完成列里折在卡片下的步骤和后续任务。 */
+export interface CardFold {
+  steps: TaskDto[];
+  follows: { task: TaskDto; depth: number }[];
+}

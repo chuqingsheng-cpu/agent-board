@@ -3,7 +3,7 @@ import { TASK_STATUSES, type TaskStatus } from '@ab/shared';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/http';
-import type { TaskDto } from '@/api/types';
+import type { CardFold, TaskDto } from '@/api/types';
 import AppLayout from '@/components/AppLayout.vue';
 import TaskCard from '@/components/TaskCard.vue';
 import TaskDrawer from '@/components/TaskDrawer.vue';
@@ -88,9 +88,44 @@ const filtered = computed(() =>
     return true;
   }),
 );
+/** 已完成列按层级折叠：步骤折在父任务下，后续任务（originId）折在引出它的任务下。 */
+const byId = computed(() => new Map(tasks.value.map((t) => [t.id, t])));
+const stepsOf = computed(() => {
+  const m = new Map<string, TaskDto[]>();
+  for (const t of tasks.value) if (t.parentId) m.set(t.parentId, [...(m.get(t.parentId) ?? []), t]);
+  for (const l of m.values()) l.sort((a, b) => (a.subNo ?? 0) - (b.subNo ?? 0));
+  return m;
+});
+const followsOf = computed(() => {
+  const m = new Map<string, TaskDto[]>();
+  for (const t of tasks.value)
+    if (t.originId && !t.parentId && t.status !== 'cancelled')
+      m.set(t.originId, [...(m.get(t.originId) ?? []), t]);
+  return m;
+});
+/** 已完成的任务由一个已完成的顶层任务引出 → 折在那张卡片里，不单独占一张。 */
+const foldedDone = (t: TaskDto) => {
+  const o = t.originId ? byId.value.get(t.originId) : undefined;
+  return !!o && o.status === 'done' && !o.parentId;
+};
+function foldOf(t: TaskDto): CardFold | undefined {
+  if (t.status !== 'done') return undefined;
+  const follows: CardFold['follows'] = [];
+  const walk = (id: string, depth: number, seen: Set<string>) => {
+    for (const f of followsOf.value.get(id) ?? []) {
+      if (seen.has(f.id)) continue;
+      seen.add(f.id);
+      follows.push({ task: f, depth });
+      walk(f.id, depth + 1, seen);
+    }
+  };
+  walk(t.id, 0, new Set([t.id]));
+  return { steps: stepsOf.value.get(t.id) ?? [], follows };
+}
+
 /** 列内排序：优先级高的在前，同优先级按最近更新；已完成按完成时间倒序。 */
 function inColumn(s: TaskStatus) {
-  const list = filtered.value.filter((t) => t.status === s);
+  const list = filtered.value.filter((t) => t.status === s && !(s === 'done' && foldedDone(t)));
   if (s === 'done') return list.sort((a, b) => (b.doneAt ?? '').localeCompare(a.doneAt ?? ''));
   return list.sort(
     (a, b) => PRI[a.priority] - PRI[b.priority] || b.updatedAt.localeCompare(a.updatedAt),
@@ -186,7 +221,9 @@ const close = () => {
           :key="t.id"
           :task="t"
           :selected="t.id === openTaskId"
+          :fold="s === 'done' ? foldOf(t) : undefined"
           @open="open(t.id)"
+          @open-id="open"
         />
         <div v-if="!inColumn(s).length" class="empty">
           空<template v-if="s === 'ready' || s === 'draft'"

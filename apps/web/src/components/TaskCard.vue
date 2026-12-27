@@ -1,13 +1,22 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { mdPlain } from '@/markdown';
-import type { TaskDto } from '@/api/types';
-import { leaseLeftMin, relTime } from '@/status';
+import type { CardFold, TaskDto } from '@/api/types';
+import { STATUS_LABELS, leaseLeftMin, relTime } from '@/status';
 import { agentName } from '@/store';
 import AgentChip from './AgentChip.vue';
 
 /** 看板上的一张任务卡片（设计稿第 3 节）。 */
-defineProps<{ task: TaskDto; selected?: boolean }>();
-defineEmits<{ open: [] }>();
+/** fold：已完成列里折在卡片下的步骤和后续任务（设计稿 confirm-attach 第 5 节）。 */
+defineProps<{ task: TaskDto; selected?: boolean; fold?: CardFold }>();
+const emit = defineEmits<{ open: []; openId: [id: string] }>();
+const unfolded = ref(false);
+const mark = (t: TaskDto) =>
+  t.status === 'done'
+    ? '✓'
+    : t.status === 'review' && t.parentId
+      ? '等你分配'
+      : STATUS_LABELS[t.status];
 
 /** 这个任务或它的某个步骤在等你确认。 */
 const asking = (t: TaskDto) =>
@@ -19,7 +28,7 @@ const asking = (t: TaskDto) =>
     class="tk"
     :class="{ sel: selected, blocked: task.status === 'blocked', ask: asking(task) }"
     data-test="task-card"
-    @click="$emit('open')"
+    @click="emit('open')"
   >
     <div class="m">
       {{ task.code }} <span class="pri" :class="task.priority">{{ task.priority }}</span>
@@ -84,10 +93,93 @@ const asking = (t: TaskDto) =>
       步骤 {{ task.subtasks.done }}/{{ task.subtasks.total }}
       <span v-if="task.subtasks.review" class="wait">{{ task.subtasks.review }} 个等你分配</span>
     </div>
+    <template v-if="fold && (fold.steps.length || fold.follows.length)">
+      <div class="fold" data-test="card-fold" @click.stop="unfolded = !unfolded">
+        {{ unfolded ? '▾' : '▸' }}
+        <template v-if="fold.steps.length">{{ fold.steps.length }} 个步骤</template>
+        <template v-if="fold.steps.length && fold.follows.length"> · </template>
+        <template v-if="fold.follows.length">{{ fold.follows.length }} 个后续任务</template>
+      </div>
+      <div v-if="unfolded" class="fl" data-test="card-fold-list">
+        <div
+          v-for="x in fold.steps"
+          :key="x.id"
+          class="fr"
+          :class="{ off: x.status === 'cancelled' }"
+          @click.stop="emit('openId', x.id)"
+        >
+          <span class="c">{{ x.code }}</span>
+          <span class="tt">{{ x.title }}</span>
+          <span class="ok" :class="{ ns: x.status !== 'done' }">{{ mark(x) }}</span>
+        </div>
+        <div
+          v-for="f in fold.follows"
+          :key="f.task.id"
+          class="fr"
+          :style="{ paddingLeft: 4 + f.depth * 12 + 'px' }"
+          data-test="card-follow"
+          @click.stop="emit('openId', f.task.id)"
+        >
+          <span class="c">↳ {{ f.task.code }}</span>
+          <span class="tt">{{ f.task.title }}</span>
+          <span class="ok" :class="{ ns: f.task.status !== 'done' }">{{ mark(f.task) }}</span>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
+.fold {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--ab-line);
+  color: var(--ab-brand);
+  font-size: 11.5px;
+  user-select: none;
+}
+.fold:hover {
+  text-decoration: underline;
+}
+.fl {
+  margin-top: 4px;
+  background: #f7f8fa;
+  border-radius: 5px;
+  padding: 3px 0;
+}
+.fr {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.fr:hover {
+  background: #eef1f6;
+}
+.fr.off {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.fr .c {
+  color: var(--ab-muted, #8a93a3);
+  white-space: nowrap;
+}
+.fr .tt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fr .ok {
+  color: var(--ab-s-done);
+  white-space: nowrap;
+}
+.fr .ok.ns {
+  color: var(--ab-s-review);
+}
 .tk.ask {
   border: 1.5px solid var(--ab-s-review);
   box-shadow: 0 0 0 3px #ffe8cc;

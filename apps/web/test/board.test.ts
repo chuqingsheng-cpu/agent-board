@@ -163,6 +163,29 @@ const reported = task({
     links: ['https://github.com/me/workflow/pull/52'],
   },
 });
+const reportedSteps = [1, 2].map((n) =>
+  task({
+    parentId: reported.id,
+    parentCode: reported.code,
+    subNo: n,
+    code: `${reported.code}-${n}`,
+    title: `水印第 ${n} 步`,
+    status: 'done',
+    doneAt: iso(1),
+  }),
+);
+const followDone = task({
+  originId: reported.id,
+  status: 'done',
+  doneAt: iso(0),
+  title: '水印加透明度',
+});
+const followReview = task({
+  originId: followDone.id,
+  status: 'review',
+  createdBy: { type: 'agent', agentId: 'a1' },
+  title: '水印可配置',
+});
 const asking = task({
   status: 'in_progress',
   claimedByAgentId: 'a1',
@@ -188,6 +211,9 @@ const asking = task({
 const tasks: TaskDto[] = [
   big,
   reported,
+  ...reportedSteps,
+  followDone,
+  followReview,
   asking,
   ...subs,
   task({ status: 'draft' }),
@@ -276,7 +302,7 @@ function fakeFetch(url: string, init?: RequestInit) {
   if (url === `/api/admin/tasks/${asking.id}/answer`)
     return json({ task: { ...asking, question: { ...asking.question, status: 'answered' } } });
   if (url === `/api/admin/tasks/${reported.id}` && (init?.method ?? 'GET') === 'GET')
-    return json({ task: reported, events: [], subtasks: [], subtaskMode: 'review' });
+    return json({ task: reported, events: [], subtasks: reportedSteps, subtaskMode: 'auto' });
   if (url === `/api/admin/tasks/${big.id}` && (init?.method ?? 'GET') === 'GET')
     return json({ task: big, events: [], subtasks: subs, subtaskMode: 'review' });
   if (url.includes('/actions/')) return json({ task: { ...blocked, status: 'ready' } });
@@ -433,6 +459,44 @@ describe('新建任务', () => {
       'Claude Code',
       'Codex 云端',
     ]);
+  });
+});
+
+describe('已完成按层级折叠', () => {
+  it('步骤和后续任务折在已完成卡片里，点开能看，点一行打开它', async () => {
+    const { w, router } = await mountBoard();
+    const done = w.find('[data-test="col-done"]');
+    expect(done.text()).not.toContain('水印加透明度');
+    const card = done.findAll('[data-test="task-card"]').find((c) => c.text().includes('加水印'))!;
+    const fold = card.find('[data-test="card-fold"]');
+    expect(fold.text()).toContain('2 个步骤 · 2 个后续任务');
+    expect(card.find('[data-test="card-fold-list"]').exists()).toBe(false);
+    await fold.trigger('click');
+    const list = card.find('[data-test="card-fold-list"]');
+    expect(list.text()).toContain('水印第 1 步');
+    const follows = card.findAll('[data-test="card-follow"]');
+    expect(follows.map((f) => f.text())).toEqual([
+      expect.stringContaining('水印加透明度'),
+      expect.stringContaining('水印可配置'),
+    ]);
+    expect(follows[1].text()).toContain('待审核');
+    expect(router.currentRoute.value.query.task).toBeUndefined();
+    await follows[0].trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query.task).toBe(followDone.id);
+    // 还没完成的后续任务照样在自己那一列
+    expect(w.find('[data-test="col-review"]').text()).toContain('水印可配置');
+  });
+
+  it('详情里已完成任务的步骤默认收起', async () => {
+    await mountBoard(`/p/p1?task=${reported.id}`);
+    expect(document.querySelector('[data-test="d-steps-folded"]')!.textContent).toContain(
+      '2 个步骤，全部完成',
+    );
+    expect(document.querySelector('[data-test="d-sub"]')).toBeNull();
+    (document.querySelector('[data-test="d-steps-fold"]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.querySelectorAll('[data-test="d-sub"]')).toHaveLength(2);
   });
 });
 
