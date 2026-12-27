@@ -1,4 +1,4 @@
-import type { Project, SubtaskMode, Task, TaskEvent, TaskQuestion } from './api.js';
+import type { Attachment, Project, SubtaskMode, Task, TaskEvent, TaskQuestion } from './api.js';
 
 export const MODE_LABEL: Record<SubtaskMode, string> = {
   off: '不允许拆子任务',
@@ -47,7 +47,7 @@ export function taskFull(
   t: Task,
   project?: Project,
   events: TaskEvent[] = [],
-  extra: { subtaskMode?: SubtaskMode; subtasks?: Task[] } = {},
+  extra: { subtaskMode?: SubtaskMode; subtasks?: Task[]; attachments?: Attachment[] } = {},
 ) {
   const lines = [
     `${t.code} ${t.title}`,
@@ -72,6 +72,14 @@ export function taskFull(
     '## 验收标准',
     t.acceptance || '（没写）',
   );
+  if (extra.attachments?.length) {
+    lines.push(
+      '',
+      '## 附件',
+      ...extra.attachments.map(attachmentLine),
+      '用 read_attachment 读附件（文本类直接给内容，别的给下载地址）。',
+    );
+  }
   if (!t.parentCode && extra.subtaskMode) {
     lines.push('', '## 子任务', `模式：${MODE_LABEL[extra.subtaskMode]}`);
     const subs = extra.subtasks ?? [];
@@ -111,4 +119,16 @@ export function questionText(q: TaskQuestion): string {
     }
   }
   return lines.join('\n');
+}
+
+export const fmtSize = (n: number) =>
+  n < 1024
+    ? `${n} B`
+    : n < 1048576
+      ? `${Math.round(n / 1024)} KB`
+      : `${(n / 1048576).toFixed(1)} MB`;
+
+/** 附件一行：名字、大小、谁加的。 */
+export function attachmentLine(a: Attachment) {
+  return `- ${a.name}（${fmtSize(a.size)}，${a.by.type === 'human' ? '人' : 'agent'}加的${a.text ? '' : '，非文本'}）id：${a.id}`;
 }

@@ -1,18 +1,62 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { renderMd } from '@/markdown';
 
-/** 按 Markdown 显示一段 agent 或人写的文字。compact 用在时间线这类窄的地方。 */
-const props = defineProps<{ text?: string | null; compact?: boolean }>();
+/**
+ * 按 Markdown 显示一段 agent 或人写的文字。compact 用在时间线这类窄的地方。
+ * fold：超过 30 行默认折起，显示前面一段和“展开全文 / 全屏看”（设计稿 confirm-attach 第 6 节）。
+ */
+const props = defineProps<{ text?: string | null; compact?: boolean; fold?: boolean }>();
 const html = computed(() => renderMd(props.text));
+const FOLD_LINES = 30;
+const lines = computed(() => (props.text ?? '').split('\n').length);
+const long = computed(() => !!props.fold && lines.value > FOLD_LINES);
+const open = ref(false);
+const full = ref(false);
+watch(
+  () => props.text,
+  () => (open.value = false),
+);
 </script>
 
 <template>
+  <div v-if="long" class="ab-mdfold" :class="{ clip: !open }">
+    <!-- eslint-disable-next-line vue/no-v-html -- renderMd 关掉了 HTML，只输出 Markdown 生成的标签 -->
+    <div class="ab-md" data-test="md" v-html="html" />
+    <div class="bar" data-test="md-fold">
+      <a @click="open = !open">{{ open ? '收起' : `展开全文（${lines} 行）` }}</a>
+      ·
+      <a data-test="md-full" @click="full = true">全屏看</a>
+    </div>
+    <el-dialog v-model="full" fullscreen append-to-body class="ab-mdfull">
+      <!-- eslint-disable-next-line vue/no-v-html -- 同上 -->
+      <div class="ab-md" v-html="html" />
+    </el-dialog>
+  </div>
   <!-- eslint-disable-next-line vue/no-v-html -- renderMd 关掉了 HTML，只输出 Markdown 生成的标签 -->
-  <div class="ab-md" :class="{ compact }" data-test="md" v-html="html" />
+  <div v-else class="ab-md" :class="{ compact }" data-test="md" v-html="html" />
 </template>
 
 <style>
+.ab-mdfold.clip > .ab-md {
+  max-height: 300px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 75%, transparent);
+  mask-image: linear-gradient(#000 75%, transparent);
+}
+.ab-mdfold .bar {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--ab-sub);
+}
+.ab-mdfold .bar a {
+  color: var(--ab-brand);
+  cursor: pointer;
+}
+.ab-mdfull .el-dialog__body {
+  max-width: 900px;
+  margin: 0 auto;
+}
 .ab-md {
   font-size: 13.5px;
   line-height: 1.7;

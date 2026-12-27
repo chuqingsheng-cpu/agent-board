@@ -1,8 +1,14 @@
 <script setup lang="ts">
-import { SUBTASK_MODE_LABELS, SUBTASK_MODES, type SubtaskMode } from '@ab/shared';
+import {
+  ATTACHMENTS_PER_TASK,
+  ATTACHMENT_MAX_BYTES,
+  SUBTASK_MODE_LABELS,
+  SUBTASK_MODES,
+  type SubtaskMode,
+} from '@ab/shared';
 import { ElMessage } from 'element-plus';
 import { computed, reactive, ref, watch } from 'vue';
-import { api, ApiError } from '@/api/http';
+import { api, ApiError, uploadAttachment } from '@/api/http';
 import type { TaskDto } from '@/api/types';
 import { agents, loadAgents, loadProjects, projectList } from '@/store';
 
@@ -32,11 +38,15 @@ const busy = ref(false);
 const error = ref('');
 const isEdit = computed(() => !!props.task);
 
+/** 新建时带的附件：先攒着，任务建好后再传。 */
+const pending = ref<{ blob: Blob; name: string }[]>([]);
+
 watch(
   () => props.modelValue,
   async (open) => {
     if (!open) return;
     error.value = '';
+    pending.value = [];
     await Promise.all([loadProjects(), loadAgents()]);
     const t = props.task;
     Object.assign(form, {
@@ -66,6 +76,28 @@ const assignable = computed(() =>
   agents.value.filter((a) => !a.disabled && a.projectIds.includes(form.projectId)),
 );
 
+const picker = ref<HTMLInputElement>();
+function onPick(e: Event) {
+  const input = e.target as HTMLInputElement;
+  for (const f of input.files ?? []) {
+    if (f.size > ATTACHMENT_MAX_BYTES) ElMessage.error(`${f.name} 超过 4 MB`);
+    else pending.value.push({ blob: f, name: f.name });
+  }
+  pending.value = pending.value.slice(0, ATTACHMENTS_PER_TASK);
+  input.value = '';
+}
+const pasting = ref(false);
+const paste = reactive({ name: '', text: '' });
+function addPaste() {
+  if (!paste.text.trim()) return ElMessage.warning('先粘贴内容');
+  let name = paste.name.trim() || '说明.md';
+  if (!/\.[a-z0-9]+$/i.test(name)) name += '.md';
+  pending.value.push({ blob: new Blob([paste.text], { type: 'text/markdown' }), name });
+  pasting.value = false;
+}
+const fmtSize = (n: number) =>
+  n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
+
 async function save(mode?: 'draft' | 'submit' | 'publish') {
   if (!form.title.trim()) {
     error.value = '标题不能为空';
@@ -91,6 +123,16 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
       : await api<{ task: TaskDto }>('/api/admin/tasks', {
           body: { ...body, projectId: form.projectId, mode },
         });
+    let failed = 0;
+    if (!isEdit.value)
+      for (const f of pending.value) {
+        try {
+          await uploadAttachment(res.task.id, f.blob, f.name);
+        } catch {
+          failed++;
+        }
+      }
+    if (failed) ElMessage.error(`${failed} 个附件没传上，可以在任务详情里再传`);
     ElMessage.success(
       isEdit.value
         ? '已保存'
@@ -180,6 +222,29 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
           拆的步骤直接归它做，不上看板。等我分配：步骤进审核队列，你批准时决定交给谁。
         </div>
       </el-form-item>
+      <el-form-item v-if="!isEdit" label="附件（可选）">
+        <div class="pend">
+          <el-tag
+            v-for="(f, i) in pending"
+            :key="i"
+            closable
+            data-test="pending-att"
+            @close="pending.splice(i, 1)"
+            >{{ f.name }} · {{ fmtSize(f.blob.size) }}</el-tag
+          >
+          <el-button size="small" @click="picker?.click()">＋ 上传文件</el-button>
+          <el-button
+            size="small"
+            data-test="form-paste"
+            @click="(Object.assign(paste, { name: '说明.md', text: '' }), (pasting = true))"
+            >＋ 粘贴大段文字</el-button
+          >
+          <input ref="picker" type="file" multiple hidden @change="onPick" />
+        </div>
+        <div class="hint">
+          说明写不下的（客户原文、截图、规范 PDF）放这里，agent 也能读。每个最大 4 MB。
+        </div>
+      </el-form-item>
       <el-form-item label="标签">
         <el-select
           v-model="form.labels"
@@ -193,6 +258,20 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
       </el-form-item>
     </el-form>
     <div v-if="error" class="err">{{ error }}</div>
+    <el-dialog v-model="pasting" title="粘贴大段文字" width="600px" append-to-body>
+      <el-input v-model="paste.name" placeholder="文件名" style="margin-bottom: 8px" />
+      <el-input
+        v-model="paste.text"
+        type="textarea"
+        :rows="12"
+        placeholder="粘贴进来，存成一个 Markdown 附件"
+        data-test="form-paste-text"
+      />
+      <template #footer>
+        <el-button @click="pasting = false">取消</el-button>
+        <el-button type="primary" data-test="form-paste-add" @click="addPaste">加上</el-button>
+      </template>
+    </el-dialog>
     <template #footer>
       <el-button style="margin-right: auto" @click="emit('update:modelValue', false)"
         >取消</el-button
@@ -212,6 +291,12 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
 </template>
 
 <style scoped>
+.pend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
 .g3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

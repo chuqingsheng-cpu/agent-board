@@ -123,6 +123,19 @@ export interface ProposeInput {
 }
 
 /** 任务参数都可以是 id，也可以是编号 T-0042。 */
+/** 任务附件。 */
+export interface Attachment {
+  id: string;
+  taskId: string;
+  name: string;
+  mime: string;
+  size: number;
+  /** 能当文本读 */
+  text: boolean;
+  by: { type: 'human' | 'agent'; agentId: string | null };
+  createdAt: string;
+}
+
 export interface BoardApi {
   me(): Promise<{ id: string; name: string; kind: string; projectIds: string[] }>;
   listProjects(): Promise<{ projects: Project[] }>;
@@ -136,6 +149,7 @@ export interface BoardApi {
     events: TaskEvent[];
     subtaskMode?: SubtaskMode;
     subtasks?: Task[];
+    attachments?: Attachment[];
   }>;
   claim(task: string): Promise<{ task: Task }>;
   progress(task: string, body: { message: string; percent?: number }): Promise<{ task: Task }>;
@@ -150,6 +164,18 @@ export interface BoardApi {
   ): Promise<{ task: Task; mode: 'auto' | 'review' }>;
   ask(task: string, body: AskInput): Promise<{ task: Task }>;
   waitAnswer(task: string, waitSec?: number): Promise<AnswerResult>;
+  /** 加附件（最大 4 MB）。 */
+  attach(
+    task: string,
+    file: { name: string; mime?: string; data: Uint8Array },
+  ): Promise<{ attachment: Attachment }>;
+  /** 读附件（id 或文件名）：文本类给 text，别的给下载地址 url。 */
+  readAttachment(
+    task: string,
+    attachment: string,
+  ): Promise<{ attachment: Attachment; text?: string; url?: string }>;
+  /** 取附件原始内容（只有本地版有，用来存到本地文件）。 */
+  downloadAttachment?(task: string, attachment: string): Promise<Uint8Array>;
 }
 
 /** 接口报错：带状态码、错误码；找不到项目时带上你能进的项目列表。 */

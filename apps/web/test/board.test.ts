@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import type { AgentDto, EventDto, ProjectDto, TaskDto } from '../src/api/types';
+import type { AgentDto, AttachmentDto, EventDto, ProjectDto, TaskDto } from '../src/api/types';
 import TaskForm from '../src/components/TaskForm.vue';
 import BoardPage from '../src/pages/BoardPage.vue';
 import { routes } from '../src/router';
@@ -156,6 +156,7 @@ const reported = task({
   claimedByAgentId: 'a1',
   doneAt: iso(0),
   title: '加水印',
+  description: Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 行`).join('\n'),
   report: {
     summary: '加了**水印**',
     details:
@@ -163,6 +164,28 @@ const reported = task({
     links: ['https://github.com/me/workflow/pull/52'],
   },
 });
+const atts: AttachmentDto[] = [
+  {
+    id: 'att-md',
+    taskId: 'x',
+    name: '需求.md',
+    mime: 'text/markdown',
+    size: 12_000,
+    text: true,
+    by: { type: 'human', agentId: null },
+    createdAt: iso(5),
+  },
+  {
+    id: 'att-png',
+    taskId: 'x',
+    name: '截图.png',
+    mime: 'image/png',
+    size: 340_000,
+    text: false,
+    by: { type: 'agent', agentId: 'a1' },
+    createdAt: iso(4),
+  },
+];
 const reportedSteps = [1, 2].map((n) =>
   task({
     parentId: reported.id,
@@ -291,8 +314,14 @@ function fakeFetch(url: string, init?: RequestInit) {
   calls.push({
     url,
     method: init?.method ?? 'GET',
-    body: init?.body ? JSON.parse(init.body as string) : undefined,
+    body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
   });
+  if (url.startsWith('/api/admin/attachments/') && (init?.method ?? 'GET') === 'GET')
+    return Promise.resolve(new Response('# 需求原文\n\n正文', { status: 200 }));
+  if (/\/api\/admin\/tasks\/[^/]+\/attachments\?name=/.test(url))
+    return Promise.resolve(
+      new Response(JSON.stringify({ attachment: { ...atts[0], id: 'new' } }), { status: 201 }),
+    );
   const json = (d: unknown) => Promise.resolve(new Response(JSON.stringify(d), { status: 200 }));
   if (url.startsWith('/api/admin/tasks?project=')) return json({ tasks });
   if (url === `/api/admin/tasks/${blocked.id}` && (init?.method ?? 'GET') === 'GET')
@@ -302,7 +331,13 @@ function fakeFetch(url: string, init?: RequestInit) {
   if (url === `/api/admin/tasks/${asking.id}/answer`)
     return json({ task: { ...asking, question: { ...asking.question, status: 'answered' } } });
   if (url === `/api/admin/tasks/${reported.id}` && (init?.method ?? 'GET') === 'GET')
-    return json({ task: reported, events: [], subtasks: reportedSteps, subtaskMode: 'auto' });
+    return json({
+      task: reported,
+      events: [],
+      subtasks: reportedSteps,
+      subtaskMode: 'auto',
+      attachments: atts,
+    });
   if (url === `/api/admin/tasks/${big.id}` && (init?.method ?? 'GET') === 'GET')
     return json({ task: big, events: [], subtasks: subs, subtaskMode: 'review' });
   if (url.includes('/actions/')) return json({ task: { ...blocked, status: 'ready' } });
@@ -459,6 +494,78 @@ describe('新建任务', () => {
       'Claude Code',
       'Codex 云端',
     ]);
+  });
+});
+
+describe('附件和长文字', () => {
+  it('详情里列出附件，查看 Markdown，粘贴大段文字存成附件', async () => {
+    await mountBoard(`/p/p1?task=${reported.id}`);
+    const rows = document.querySelectorAll('[data-test="att-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('需求.md');
+    expect(rows[0].textContent).toContain('你 · 12 KB');
+    expect(rows[1].textContent).toContain('Claude Code');
+    expect(
+      (rows[1].querySelector('[data-test="att-download"]') as HTMLAnchorElement).getAttribute(
+        'href',
+      ),
+    ).toBe('/api/admin/attachments/att-png?download=1');
+
+    (rows[0].querySelector('[data-test="att-view"]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.querySelector('.att-view h1')!.textContent).toBe('需求原文');
+
+    (document.querySelector('[data-test="att-paste"]') as HTMLElement).click();
+    await flushPromises();
+    const ta = [...document.querySelectorAll('textarea')].pop()!;
+    ta.value = '客户的 12 条意见……';
+    ta.dispatchEvent(new Event('input'));
+    (document.querySelector('[data-test="paste-save"]') as HTMLElement).click();
+    await flushPromises();
+    const up = calls.find((c) => c.url.includes('/attachments?name='))!;
+    expect(up.url).toBe(
+      `/api/admin/tasks/${reported.id}/attachments?name=${encodeURIComponent('说明.md')}`,
+    );
+    expect(up.body).toBeInstanceOf(Blob);
+    expect((up.body as Blob).size).toBe(new TextEncoder().encode('客户的 12 条意见……').length);
+    expect((up.body as Blob).type).toBe('text/markdown');
+  });
+
+  it('说明超过 30 行默认折起', async () => {
+    await mountBoard(`/p/p1?task=${reported.id}`);
+    const fold = document.querySelector('[data-test="md-fold"]')!;
+    expect(fold.textContent).toContain('展开全文（40 行）');
+    expect(fold.closest('.ab-mdfold')!.classList.contains('clip')).toBe(true);
+    (fold.querySelector('a') as HTMLElement).click();
+    await flushPromises();
+    expect(fold.closest('.ab-mdfold')!.classList.contains('clip')).toBe(false);
+  });
+
+  it('新建任务时带的附件，任务建好后传上去', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes });
+    mount(TaskForm, {
+      props: { modelValue: true, projectId: 'p1' },
+      global: { plugins: [ElementPlus, router] },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const title = document.querySelector('input[data-test="f-title"]') as HTMLInputElement;
+    title.value = '按客户需求改';
+    title.dispatchEvent(new Event('input'));
+    (document.querySelector('[data-test="form-paste"]') as HTMLElement).click();
+    await flushPromises();
+    const ta = [...document.querySelectorAll('textarea')].pop()!;
+    ta.value = '原文';
+    ta.dispatchEvent(new Event('input'));
+    (document.querySelector('[data-test="form-paste-add"]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.querySelector('[data-test="pending-att"]')!.textContent).toContain('说明.md');
+    (document.querySelector('[data-test="f-publish"]') as HTMLButtonElement).click();
+    await flushPromises();
+    const i = calls.findIndex((c) => c.url === '/api/admin/tasks' && c.method === 'POST');
+    const up = calls.findIndex((c) => c.url.includes('/attachments?name='));
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(up).toBeGreaterThan(i);
   });
 });
 

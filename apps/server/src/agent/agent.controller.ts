@@ -1,6 +1,19 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
 import type { AgentRow } from '../auth/agents.service';
 import { AgentGuard, CurrentAgent } from '../auth/guards';
+import { sendAttachment, uploaded } from '../tasks/attachment.http';
 import { AgentService } from './agent.service';
 
 /**
@@ -90,5 +103,29 @@ export class AgentController {
   @HttpCode(201)
   propose(@CurrentAgent() a: AgentRow, @Body() body: unknown) {
     return this.svc.propose(a, body);
+  }
+
+  /** 加附件：请求体是文件原始内容，?name=文件名，Content-Type 是文件类型。 */
+  @Post('tasks/:id/attachments')
+  @HttpCode(201)
+  attach(@CurrentAgent() a: AgentRow, @Param('id') id: string, @Req() req: Request) {
+    return this.svc.attach(a, id, uploaded(req));
+  }
+
+  /** 读附件（按 id 或文件名）：文本类给内容，别的给下载地址。 */
+  @Get('tasks/:id/attachments/:att')
+  readAttachment(@CurrentAgent() a: AgentRow, @Param('id') id: string, @Param('att') att: string) {
+    return this.svc.readAttachment(a, id, att);
+  }
+
+  @Get('tasks/:id/attachments/:att/raw')
+  async rawAttachment(
+    @CurrentAgent() a: AgentRow,
+    @Param('id') id: string,
+    @Param('att') att: string,
+    @Res() res: Response,
+  ) {
+    const r = await this.svc.attachmentContent(a, id, att);
+    sendAttachment(res, r.attachment, r.data, true);
   }
 }

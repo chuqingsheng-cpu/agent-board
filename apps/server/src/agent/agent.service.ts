@@ -12,6 +12,7 @@ import {
 import type { AgentRow } from '../auth/agents.service';
 import { NotFound } from '../common/errors.filter';
 import { ProjectsService, projectDto, type ProjectRow } from '../projects/projects.service';
+import { AttachmentStore } from '../tasks/attachment.store';
 import { eventDto, taskDto } from '../tasks/task.dto';
 import { TaskQueries, parseStatuses } from '../tasks/task.queries';
 import { TaskStore, answerText } from '../tasks/task.store';
@@ -28,6 +29,7 @@ export class AgentService {
     private readonly projects: ProjectsService,
     private readonly store: TaskStore,
     private readonly queries: TaskQueries,
+    private readonly attachments: AttachmentStore,
   ) {}
 
   me(a: AgentRow) {
@@ -69,6 +71,7 @@ export class AgentService {
     ]);
     const subs = t.parent_id ? [] : await this.store.subtasks(t.id);
     return {
+      attachments: await this.attachments.list(t.id),
       task: taskDto(t),
       project: projectDto(project),
       subtaskMode: await this.store.mode(t),
@@ -152,6 +155,57 @@ export class AgentService {
       await new Promise((r) => setTimeout(r, 1500));
       t = (await this.store.get(t.id)) ?? t;
     }
+  }
+
+  /** 加附件：只能加到自己领着的或自己提议的任务上。 */
+  async attach(
+    a: AgentRow,
+    ref: string,
+    file: { name: string; mime?: string | null; data: Buffer },
+  ) {
+    const t = await this.visibleTask(a, ref);
+    const mine =
+      t.claimed_by_agent_id === a.id ||
+      (t.created_by_type === 'agent' && t.created_by_agent_id === a.id);
+    if (!mine) throw new TransitionError('只能给你领着的或你提议的任务加附件', 'not_owner');
+    if (t.status === 'cancelled')
+      throw new TransitionError('任务已取消，不能加附件', 'not_allowed');
+    return { attachment: await this.attachments.add(t.id, agentActor(a.id), file) };
+  }
+
+  /** 找附件：按 id 或文件名。 */
+  private async attachment(a: AgentRow, ref: string, att: string) {
+    const t = await this.visibleTask(a, ref);
+    const list = await this.attachments.list(t.id);
+    const hit =
+      list.find((x) => x.id === att) ??
+      list.filter((x) => x.name === att).pop() ??
+      list.filter((x) => x.name.toLowerCase() === att.toLowerCase()).pop();
+    if (!hit)
+      throw new TransitionError(
+        `${t.title} 上没有附件 ${att}${list.length ? `。有：${list.map((x) => x.name).join('、')}` : ''}`,
+        'not_found',
+      );
+    const row = (await this.attachments.get(hit.id))!;
+    return { task: t, attachment: hit, row };
+  }
+
+  /** 读附件：文本类直接给内容，别的给下载地址。 */
+  async readAttachment(a: AgentRow, ref: string, att: string) {
+    const { task, attachment, row } = await this.attachment(a, ref, att);
+    if (attachment.text) {
+      const text = (await this.attachments.content(row)).toString('utf8');
+      return { attachment, text };
+    }
+    return {
+      attachment,
+      url: `/api/agent/tasks/${task.id}/attachments/${attachment.id}/raw`,
+    };
+  }
+
+  async attachmentContent(a: AgentRow, ref: string, att: string) {
+    const { attachment, row } = await this.attachment(a, ref, att);
+    return { attachment, data: await this.attachments.content(row) };
   }
 
   /** 在自己领着的任务里拆子任务。返回子任务和这次按哪种模式处理的。 */

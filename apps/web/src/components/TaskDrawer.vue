@@ -3,11 +3,12 @@ import { SUBTASK_MODE_LABELS, SUBTASK_MODES, type SubtaskMode, type TaskStatus }
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api, ApiError } from '@/api/http';
-import type { EventDto, TaskDto } from '@/api/types';
+import type { EventDto, TaskDto, AttachmentDto } from '@/api/types';
 import { leaseLeftMin, relTime, STATUS_LABELS, statusColor } from '@/status';
 import { agentName, agents, loadAgents, onBoardEvent, projectList } from '@/store';
 import AgentChip from './AgentChip.vue';
 import AskBox from './AskBox.vue';
+import AttachmentList from './AttachmentList.vue';
 import MdView from './MdView.vue';
 import TaskForm from './TaskForm.vue';
 
@@ -21,6 +22,7 @@ const emit = defineEmits<{ close: []; changed: [t: TaskDto]; open: [id: string] 
 const task = ref<TaskDto | null>(null);
 const events = ref<EventDto[]>([]);
 const subtasks = ref<TaskDto[]>([]);
+const attachments = ref<AttachmentDto[]>([]);
 const subtaskMode = ref<SubtaskMode>('review');
 const loading = ref(false);
 const editing = ref(false);
@@ -67,7 +69,9 @@ async function load() {
       events: EventDto[];
       subtasks: TaskDto[];
       subtaskMode: SubtaskMode;
+      attachments?: AttachmentDto[];
     }>(`/api/admin/tasks/${props.taskId}`);
+    attachments.value = r.attachments ?? [];
     task.value = r.task;
     events.value = r.events;
     subtasks.value = r.subtasks ?? [];
@@ -488,7 +492,7 @@ const acceptanceLines = computed(() =>
             <dd><MdView :text="task.report.summary" /></dd>
             <template v-if="task.report.details"
               ><dt>做了什么</dt>
-              <dd><MdView :text="task.report.details" /></dd
+              <dd><MdView :text="task.report.details" fold /></dd
             ></template>
             <template v-if="task.report.links?.length"
               ><dt>PR / 文件</dt>
@@ -515,7 +519,7 @@ const acceptanceLines = computed(() =>
 
           <div class="blk o5">
             <h5>说明</h5>
-            <div class="md"><MdView :text="task.description || '（没写说明）'" /></div>
+            <div class="md"><MdView :text="task.description || '（没写说明）'" fold /></div>
           </div>
           <div v-if="acceptanceLines.length && !results.length" class="blk o6">
             <h5>验收标准</h5>
@@ -524,6 +528,17 @@ const acceptanceLines = computed(() =>
                 {{ task.status === 'done' ? '☑' : '☐' }} {{ l }}
               </div>
             </div>
+          </div>
+          <div class="blk o6" data-test="d-attachments">
+            <h5>
+              附件<span v-if="attachments.length" class="muted"> · {{ attachments.length }}</span>
+            </h5>
+            <AttachmentList
+              :task-id="task.id"
+              :items="attachments"
+              :readonly="task.status === 'cancelled'"
+              @changed="load"
+            />
           </div>
         </div>
         <div class="colR">
