@@ -41,7 +41,7 @@ const dlg = reactive({
   summary: '',
   repos: '',
   status: 'active' as ProjectDto['status'],
-  subtaskMode: 'review' as SubtaskMode,
+  subtaskMode: 'auto' as SubtaskMode,
 });
 const openCreate = () =>
   Object.assign(dlg, {
@@ -51,7 +51,7 @@ const openCreate = () =>
     summary: '',
     repos: '',
     status: 'active',
-    subtaskMode: 'review',
+    subtaskMode: 'auto',
   });
 const openEdit = (p: ProjectDto) =>
   Object.assign(dlg, {
@@ -61,7 +61,7 @@ const openEdit = (p: ProjectDto) =>
     summary: p.summary,
     repos: p.repoUrls.join('\n'),
     status: p.status,
-    subtaskMode: p.subtaskMode ?? 'review',
+    subtaskMode: p.subtaskMode ?? 'auto',
   });
 
 async function save() {
@@ -177,7 +177,7 @@ async function save() {
             placeholder="github.com/你的账号/仓库名"
           />
         </el-form-item>
-        <el-form-item label="agent 拆子任务（新任务默认用这个，每个任务还能单独改）">
+        <el-form-item label="agent 拆步骤（新任务默认用这个，每个任务还能单独改）">
           <el-radio-group v-model="dlg.subtaskMode" data-test="pj-subtask-mode">
             <el-radio-button v-for="m in SUBTASK_MODES" :key="m" :value="m">{{
               SUBTASK_MODE_LABELS[m]

@@ -58,7 +58,7 @@ watch(
 );
 
 const projectMode = computed(
-  () => projectList.value.find((p) => p.id === form.projectId)?.subtaskMode ?? 'review',
+  () => projectList.value.find((p) => p.id === form.projectId)?.subtaskMode ?? 'auto',
 );
 
 /** 指派只列有这个项目权限、没停用的 agent。 */
@@ -166,7 +166,7 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
           :autosize="{ minRows: 2, maxRows: 8 }"
         />
       </el-form-item>
-      <el-form-item v-if="!task?.parentId" label="agent 拆子任务">
+      <el-form-item v-if="!task?.parentId" label="agent 拆步骤">
         <el-radio-group v-model="form.subtaskMode" size="small" data-test="f-subtask-mode">
           <el-radio-button value=""
             >跟项目（{{ SUBTASK_MODE_LABELS[projectMode] }}）</el-radio-button
@@ -176,7 +176,8 @@ async function save(mode?: 'draft' | 'submit' | 'publish') {
           }}</el-radio-button>
         </el-radio-group>
         <div class="hint">
-          自动开始：agent 拆的子任务直接归它做。等我分配：子任务进审核队列，你批准时决定交给谁。
+          自动开始：agent
+          拆的步骤直接归它做，不上看板。等我分配：步骤进审核队列，你批准时决定交给谁。
         </div>
       </el-form-item>
       <el-form-item label="标签">

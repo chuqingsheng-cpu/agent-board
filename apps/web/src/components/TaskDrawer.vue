@@ -159,7 +159,7 @@ async function setMode(m: SubtaskMode) {
       method: 'PATCH',
       body: { subtaskMode: m === projectMode.value ? null : m, expectedVersion: t.version },
     });
-    ElMessage.success(`子任务模式：${SUBTASK_MODE_LABELS[m]}`);
+    ElMessage.success(`agent 拆步骤：${SUBTASK_MODE_LABELS[m]}`);
     await load();
   } catch (e) {
     ElMessage.error((e as Error).message);
@@ -226,7 +226,7 @@ async function addSub() {
 async function finish() {
   try {
     const r = await ElMessageBox.prompt(
-      `还有 ${openSubs.value.length} 个子任务没完成，会一起取消。写一句说明，会作为完成报告的摘要。`,
+      `还有 ${openSubs.value.length} 个步骤没完成，会一起取消。写一句说明，会作为完成报告的摘要。`,
       '强制完成',
       {
         inputType: 'textarea',
@@ -392,7 +392,7 @@ const acceptanceLines = computed(() =>
         </div>
         <div v-if="task.parentId" class="small muted">
           <a class="link" data-test="d-parent" @click="emit('open', task.parentId)"
-            >{{ task.parentCode }} 的子任务</a
+            >{{ task.parentCode }} 的一个步骤</a
           ><template v-if="task.subAuto"> · 自动开始</template>
         </div>
         <div class="title">{{ task.title }}</div>
@@ -427,7 +427,7 @@ const acceptanceLines = computed(() =>
             </div>
             <div v-if="task.paused" class="small muted" data-test="d-paused">
               {{ task.progressPct ?? 0 }}% · 领取于 {{ relTime(task.claimedAt!) }} ·
-              在等子任务（等你分配或别的 agent 在做），租约暂停，不会被收回
+              在等步骤（等你分配或别的 agent 在做），租约暂停，不会被收回
             </div>
             <div
               v-else
@@ -506,7 +506,7 @@ const acceptanceLines = computed(() =>
           <!-- 子任务清单（设计稿第 2 节） -->
           <div v-if="showSubs" class="blk o2" data-test="d-subtasks">
             <h5 class="subh">
-              子任务
+              agent 的步骤
               <span v-if="liveSubs.length" class="cnt"
                 ><span class="mini"
                   ><b :style="{ width: (doneSubs / liveSubs.length) * 100 + '%' }" /></span
@@ -545,13 +545,13 @@ const acceptanceLines = computed(() =>
             <div v-else class="small muted">
               {{
                 subtaskMode === 'off'
-                  ? '这个任务不允许 agent 拆子任务。'
-                  : '还没有子任务。agent 领了以后可以自己拆。'
+                  ? '这个任务不允许 agent 拆步骤。'
+                  : '还没有步骤。agent 领了以后可以自己拆。'
               }}
             </div>
             <div v-if="!['done', 'cancelled'].includes(task.status)" class="subf">
               <el-button size="small" data-test="d-add-sub" @click="adding = !adding"
-                >＋ 我也加一个子任务</el-button
+                >＋ 我也加一步</el-button
               >
               <span class="small muted">{{ subAuthors }}</span>
             </div>

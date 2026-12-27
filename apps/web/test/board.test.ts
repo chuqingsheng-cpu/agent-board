@@ -339,18 +339,15 @@ describe('项目看板', () => {
 });
 
 describe('子任务', () => {
-  it('看板默认只放父任务，卡片写子任务完成数和等你分配；勾上后子任务单独显示', async () => {
+  it('看板只放顶层任务，卡片写步骤完成数和等你分配；步骤不单独上板', async () => {
     const { w } = await mountBoard();
     const col = w.find('[data-test="col-in_progress"]');
     const card = col.findAll('[data-test="task-card"]').find((c) => c.text().includes('大任务'))!;
-    expect(card.text()).toContain('子任务 1/3');
+    expect(card.text()).toContain('步骤 1/3');
     expect(card.text()).toContain('1 个等你分配');
-    expect(card.text()).toContain('等子任务');
+    expect(card.text()).toContain('等步骤');
     expect(w.text()).not.toContain('第二步');
-
-    await w.find('[data-test="show-subtasks"] input').setValue(true);
-    expect(w.find('[data-test="col-review"]').text()).toContain('第二步');
-    expect(w.find('[data-test="col-review"]').text()).toContain(`↳ ${big.code}`);
+    expect(w.find('[data-test="show-subtasks"]').exists()).toBe(false);
   });
 
   it('父任务详情列出子任务，能改模式，点一行打开子任务', async () => {

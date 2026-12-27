@@ -71,12 +71,7 @@ export class ProjectsService {
     const [p] = await this.db.query<ProjectRow>(
       `INSERT INTO ab_projects (name, summary, repo_urls, subtask_mode)
        VALUES ($1, $2, $3, $4) RETURNING *`,
-      [
-        name,
-        input.summary?.trim() ?? '',
-        cleanRepos(input.repoUrls),
-        input.subtaskMode ?? 'review',
-      ],
+      [name, input.summary?.trim() ?? '', cleanRepos(input.repoUrls), input.subtaskMode ?? 'auto'],
     );
     return p;
   }
