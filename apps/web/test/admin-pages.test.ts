@@ -193,7 +193,7 @@ describe('Agents', () => {
     expect(t).toContain('1 个');
   });
 
-  it('新建 agent 后令牌只显示一次，配置片段里已经填好令牌', async () => {
+  it('新建 agent 后令牌只显示一次，发给 agent 的一句话和手动配置都填好令牌', async () => {
     const { w } = await mountPage(AgentsPage, '/agents');
     await w.find('[data-test="add-agent"]').trigger('click');
     await flushPromises();
@@ -209,6 +209,13 @@ describe('Agents', () => {
     expect(document.querySelector('[data-test="issued-token"]')!.textContent).toContain(
       'ab_live_SECRET123',
     );
+    const say = document.querySelector('[data-test="install-prompt"]')!.textContent!;
+    expect(say).toContain('令牌是 ab_live_SECRET123');
+    expect(say).toContain('/api/install?tool=claude-code"');
+    // 手动配置默认收起，点开后才有配置片段
+    expect(document.querySelector('[data-test="snippet"]')).toBeNull();
+    (document.querySelector('[data-test="manual-toggle"]') as HTMLElement).click();
+    await flushPromises();
     expect(document.querySelector('[data-test="snippet"]')!.textContent).toContain(
       'Bearer ab_live_SECRET123',
     );

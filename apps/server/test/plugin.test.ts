@@ -66,4 +66,34 @@ describe('插件下载', () => {
     const all = Object.values(pluginFiles('https://x.example.com')).join('\n');
     expect(all).not.toMatch(/ab_[a-z0-9]{8,}/i);
   });
+
+  it('安装说明按工具给，地址填好，不带令牌', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/install?tool=codex')
+      .set('Host', 'board.example.com')
+      .expect(200);
+    expect(res.headers['content-type']).toContain('text/markdown');
+    expect(res.text).toContain('~/.codex/config.toml');
+    expect(res.text).toContain('url = "https://board.example.com/mcp"');
+    expect(res.text).toContain('Bearer <令牌>');
+    expect(res.text).not.toContain('~/.workbuddy');
+    const wb = await request(app.getHttpServer()).get('/api/install?tool=workbuddy').expect(200);
+    expect(wb.text).toContain('~/.workbuddy/mcp.json');
+    expect(wb.text).toContain('/api/plugin/skills/agent-board/SKILL.md');
+  });
+
+  it('不认识的工具给出目录', async () => {
+    const res = await request(app.getHttpServer()).get('/api/install').expect(200);
+    for (const t of ['claude-code', 'codex', 'antigravity', 'cursor', 'workbuddy']) {
+      expect(res.text).toContain(`tool=${t}`);
+    }
+  });
+
+  it('单个 skill 能下载，没有的给 404', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/plugin/skills/next-task/SKILL.md')
+      .expect(200);
+    expect(res.text).toContain('name: next-task');
+    await request(app.getHttpServer()).get('/api/plugin/skills/nope/SKILL.md').expect(404);
+  });
 });

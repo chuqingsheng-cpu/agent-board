@@ -77,7 +77,7 @@ disable-model-invocation: true
 4. 没有可以领的任务就告诉用户，停下来，不要自己编任务做。
 `;
 
-const SKILLS: Record<string, string> = {
+export const SKILLS: Record<string, string> = {
   'agent-board': MAIN_SKILL,
   board: LIST_SKILL,
   'next-task': NEXT_SKILL,

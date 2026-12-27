@@ -5,8 +5,9 @@ import { api } from '@/api/http';
 import type { AgentDto } from '@/api/types';
 import AgentChip from '@/components/AgentChip.vue';
 import AppLayout from '@/components/AppLayout.vue';
+import InstallPrompt from '@/components/InstallPrompt.vue';
 import SnippetTabs from '@/components/SnippetTabs.vue';
-import type { SnippetTab } from '@/connect';
+import { AGENT_TOOLS, type SnippetTab } from '@/connect';
 import { relTime } from '@/status';
 import { agents, loadAgents, loadProjects, onBoardEvent, projectList } from '@/store';
 
@@ -15,13 +16,7 @@ onMounted(() => Promise.all([loadAgents(), loadProjects()]));
 const off = onBoardEvent(() => void loadAgents());
 onUnmounted(off);
 
-const KINDS = [
-  { value: 'claude-code', label: 'Claude Code', tab: 'Claude Code' },
-  { value: 'codex', label: 'Codex', tab: 'Codex' },
-  { value: 'antigravity', label: 'Antigravity', tab: 'Antigravity' },
-  { value: 'cursor', label: 'Cursor', tab: 'Cursor' },
-  { value: 'custom', label: '其他 / 自己写的', tab: '命令行' },
-] as const;
+const KINDS = AGENT_TOOLS.map((t) => ({ value: t.kind, label: t.label, tab: t.tab }));
 const kindLabel = (k: string) => KINDS.find((x) => x.value === k)?.label ?? k;
 const projectNames = (ids: string[]) =>
   ids
@@ -59,13 +54,22 @@ const openEdit = (a: AgentDto) =>
   });
 
 // 令牌只显示一次
-const issued = reactive({ open: false, name: '', token: '', tab: 'Claude Code' as SnippetTab });
+const issued = reactive({
+  open: false,
+  name: '',
+  token: '',
+  kind: 'claude-code',
+  tab: 'Claude Code' as SnippetTab,
+  manual: false,
+});
 function showToken(a: AgentDto, token: string) {
   Object.assign(issued, {
     open: true,
     name: a.name,
     token,
+    kind: a.kind,
     tab: KINDS.find((k) => k.value === a.kind)?.tab ?? 'Claude Code',
+    manual: false,
   });
 }
 
@@ -236,8 +240,14 @@ async function copyToken() {
       <div class="tok" data-test="issued-token">
         <code>{{ issued.token }}</code><el-button size="small" @click="copyToken">复制</el-button>
       </div>
-      <div class="small sub lbl">直接复制配置（令牌已填好）</div>
-      <SnippetTabs :token="issued.token" :initial="issued.tab" />
+      <div class="small sub lbl">把这句话发给 agent，它会自己装好（令牌已填好）</div>
+      <InstallPrompt :key="issued.token" :token="issued.token" :initial="issued.kind" />
+      <div class="manual">
+        <a class="small" data-test="manual-toggle" @click="issued.manual = !issued.manual"
+          >{{ issued.manual ? '▾' : '▸' }} 手动配置（不想让 agent 自己装时用）</a
+        >
+        <SnippetTabs v-if="issued.manual" :token="issued.token" :initial="issued.tab" />
+      </div>
       <template #footer>
         <el-button type="primary" @click="issued.open = false">我已保存，关闭</el-button>
       </template>
@@ -246,6 +256,17 @@ async function copyToken() {
 </template>
 
 <style scoped>
+.manual {
+  border-top: 1px dashed var(--ab-line);
+  margin-top: 12px;
+  padding-top: 8px;
+}
+.manual a {
+  cursor: pointer;
+  color: var(--ab-sub);
+  display: inline-block;
+  margin-bottom: 8px;
+}
 .banner {
   background: #fff4e6;
   border: 1px solid #ffd8a8;
